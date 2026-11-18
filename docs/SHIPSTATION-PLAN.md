@@ -1,6 +1,6 @@
 # ShipStation labels: plan
 
-Status: approved Nov 16, 2026. Rounds 1 and 2 built and applied to the database Nov 17. One round at a time, stop for review after each.
+Status: approved Nov 16, 2026. Rounds 1 to 5 built Nov 17 (see "As built" below). A real purchase and a real void have not been run yet. One round at a time, stop for review after each.
 
 Scope: ShipStation API V2 only, one key per workspace. Pivot buys and voids
 labels. It does not touch orders, tags or the "Cleared to Ship" workflow.
@@ -144,6 +144,37 @@ buy-from-rate in the current V2 reference.
 - Allowed while the ticket is open. If ShipStation refuses (already scanned,
   too old), show its message and change nothing.
 - Voided labels stay listed under the card as history.
+
+## As built (rounds 3 to 5, Nov 17)
+
+Differences from the plan above, and decisions taken while building:
+
+- **Rates are estimates.** The list comes from `POST /v2/rates/estimate`, not
+  `POST /v2/rates`. The full rates call creates a shipment on the ShipStation
+  account for every lookup, which could show up in Nodus's order queue. The
+  estimate creates nothing. The label is then bought by carrier + service
+  (`POST /v2/labels`), which is what the old app did. The card warns when the
+  charge is more than $1 off the estimate.
+- **Void was built with buy** (round 5), because a test purchase cannot be
+  undone in Pivot without it.
+- **Package** is fixed at 1 lb, 8×6×4 in (the old app's numbers):
+  `DEFAULT_PACKAGE` in `src/features/labels/rates.ts`.
+- **Who may buy and void:** anyone who owns the Ship step (watchmakers of the
+  brand, admins).
+- **US only.** A ship-to outside the US is refused with a message; customs
+  forms are still "Later".
+- **Sender phone.** Carriers require one, so the bench address has a Phone
+  field in Ops › Workspace. No phone, no label.
+- **Listed services:** one row per carrier account + service for a plain box.
+  Flat-rate envelopes and boxes, Media Mail and anything the carrier could not
+  price are left out.
+- **Unfinished purchase.** If ShipStation never answers, the `creating` row
+  stays and blocks another purchase. The card says to check ShipStation and
+  offers "I checked · clear it" (marks the row failed).
+- **PDF:** private bucket `shipping_labels`, no storage policies; served by
+  `/api/label?id=<label row id>` after an RLS-checked read of the row.
+- Code: `src/lib/shipstation.ts`, `src/features/labels/` (rates.ts, actions.ts,
+  components/label-card.tsx), `src/app/api/label/route.ts`.
 
 ## Round 6 · Inbound label (Check in)
 

@@ -45,7 +45,7 @@ export type StepFormProps = {
   watch: string;
   payment: { amount: number | null; invoice: InvoiceView | null };
   tests: { attempt: number; passed: TestKind[]; previousFails: { attempt: number; kind: TestKind; note: string | null }[] };
-  ship: { carrier: string; tracking: string; label: ShipLabel | null; shipTo: Address | null; everett: boolean; email: string | null; shippedEmailAt: string | null };
+  ship: { carrier: string; tracking: string; label: ShipLabel | null; voidedLabels: string[]; labelsReady: boolean; shipTo: Address | null; everett: boolean; email: string | null; shippedEmailAt: string | null };
   slackChannel: string | null;
   slack: { postedAt: string; by: string; body: string; replies: number; lastReply: string | null; failed: string | null; repliesError: string | null } | null;
   /** Bench photos so far, for the Inspect step's strip. */
@@ -170,7 +170,7 @@ export function StepForm(p: StepFormProps) {
   if (p.stage === "repair" && !answer) left.push("tick “Repair complete”");
   if (p.stage === "test") left.push(...TEST_KINDS.filter((k) => !passed.includes(k)).map((k) => TEST_LABELS[k]));
   if (p.stage === "payment" && p.needsPayment && !answer) left.push("payment received");
-  if (p.stage === "ship" && !ship.tracking.trim() && !p.ship.label) left.push("label or tracking");
+  if (p.stage === "ship" && !ship.tracking.trim() && p.ship.label?.state !== "active") left.push("label or tracking");
   const parked = p.stage === "inspect" && answer === false;
   const canOverride = p.stage === "payment" && p.isAdmin && p.needsPayment && !answer;
   const invoiceLive = p.stage === "payment" && !!p.payment.invoice && ["open", "paid", "creating"].includes(p.payment.invoice.status);
@@ -363,6 +363,7 @@ export function StepForm(p: StepFormProps) {
 
       {p.stage === "ship" ? (
         <ShipStep
+          number={p.number}
           name={p.customer}
           shipTo={p.ship.shipTo}
           everett={p.ship.everett}
@@ -371,6 +372,8 @@ export function StepForm(p: StepFormProps) {
           onFields={setShip}
           onFieldsBlur={() => p.canAct && (ship.carrier !== p.ship.carrier || ship.tracking !== p.ship.tracking) && run(() => saveShipping(p.number, ship))}
           label={p.ship.label}
+          voidedLabels={p.ship.voidedLabels}
+          labelsReady={p.ship.labelsReady}
           email={p.ship.email}
           shippedEmail={p.ship.shippedEmailAt ? { at: p.ship.shippedEmailAt } : null}
           disabled={!p.canAct || pending}

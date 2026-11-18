@@ -17,8 +17,8 @@ const label = "flex flex-col gap-1.5 text-[11px] uppercase tracking-label text-i
 
 type ShipStationProps = { configured: boolean; hint: string | null; setOn: string | null };
 
-function fields(a: Address | null | undefined): AddressFields {
-  return { name: a?.name ?? "", line1: a?.line1 ?? "", line2: a?.line2 ?? "", city: a?.city ?? "", state: a?.state ?? "", postal_code: a?.postal_code ?? "", country: a?.country ?? "US" };
+function fields(a: (Address & { phone?: string | null }) | null | undefined): AddressFields {
+  return { name: a?.name ?? "", line1: a?.line1 ?? "", line2: a?.line2 ?? "", city: a?.city ?? "", state: a?.state ?? "", postal_code: a?.postal_code ?? "", country: a?.country ?? "US", phone: a?.phone ?? "" };
 }
 
 /** Ops › Workspace: operating details, the two addresses that tickets use, and the brands. */
@@ -60,7 +60,7 @@ export function WorkspaceSettings({ workspace, brands, isOwner, slack, mail, shi
         </div>
 
         <div className="grid gap-x-14 gap-y-8 lg:grid-cols-2">
-          <AddressBlock title="Bench address" hint="Where customers and the brand send watches and parts." value={bench} onChange={setBench} />
+          <AddressBlock title="Bench address" hint="Where customers and the brand send watches and parts. Shipping labels are sent from here." value={bench} onChange={setBench} phone />
           <AddressBlock title="Fulfillment address · Everett" hint="Where a Return to Everett ticket ships after the repair, instead of to the customer." value={fulfillment} onChange={setFulfillment} tone="amber" />
         </div>
 
@@ -77,7 +77,7 @@ export function WorkspaceSettings({ workspace, brands, isOwner, slack, mail, shi
   );
 }
 
-function AddressBlock({ title, hint, value, onChange, tone }: { title: string; hint: string; value: AddressFields; onChange: (a: AddressFields) => void; tone?: "amber" }) {
+function AddressBlock({ title, hint, value, onChange, tone, phone }: { title: string; hint: string; value: AddressFields; onChange: (a: AddressFields) => void; tone?: "amber"; phone?: boolean }) {
   const set = (k: keyof AddressFields) => (v: string) => onChange({ ...value, [k]: v });
   const empty = !value.line1 && !value.city;
   return (
@@ -96,6 +96,13 @@ function AddressBlock({ title, hint, value, onChange, tone }: { title: string; h
         <label className={label}>ZIP<input value={value.postal_code} onChange={(e) => set("postal_code")(e.target.value)} className={`${field} font-mono`} /></label>
       </div>
       <label className={label}>Country<CountrySelect value={value.country} onChange={set("country")} className={field} /></label>
+      {phone ? (
+        <label className={label}>
+          Phone
+          <input value={value.phone} onChange={(e) => set("phone")(e.target.value)} type="tel" placeholder="714 555 0100" className={`${field} font-mono`} />
+          <span className="text-[11px] normal-case tracking-normal text-ink-3">Carriers require a sender phone number to generate a label.</span>
+        </label>
+      ) : null}
     </div>
   );
 }

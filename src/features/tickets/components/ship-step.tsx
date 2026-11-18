@@ -1,22 +1,22 @@
 "use client";
 
 import { useState } from "react";
-import { CheckCircle, EnvelopeSimple } from "@phosphor-icons/react";
+import { EnvelopeSimple } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { CountrySelect } from "@/components/ui/country-select";
-import { Soon } from "@/components/ui/soon";
+import { LabelCard, type ShipLabel } from "@/features/labels/components/label-card";
 import { addressInline, type Address } from "@/lib/address";
 import { cn } from "@/lib/utils";
 
 /**
- * D7: the Ship-to card (with Edit), the Label card (generated label or
- * carrier + tracking typed by hand) and the customer email line.
+ * D7: the Ship-to card (with Edit), the Label card (a label bought through
+ * ShipStation, or carrier + tracking typed by hand) and the customer email line.
  */
 export type ShipFields = { carrier: string; tracking: string };
-/** The ticket's active outbound label, bought through ShipStation. */
-export type ShipLabel = { generatedAt: string; service: string | null };
+export type { ShipLabel };
 
 export function ShipStep({
+  number,
   name,
   shipTo,
   everett,
@@ -25,10 +25,13 @@ export function ShipStep({
   onFields,
   onFieldsBlur,
   label,
+  voidedLabels,
+  labelsReady,
   email,
   shippedEmail,
   disabled,
 }: {
+  number: string;
   name: string;
   shipTo: Address | null;
   /** Return-to-Everett tickets ship to fulfillment: the card is read-only. */
@@ -38,6 +41,9 @@ export function ShipStep({
   onFields: (f: ShipFields) => void;
   onFieldsBlur: () => void;
   label: ShipLabel | null;
+  voidedLabels: string[];
+  /** The workspace has a ShipStation key, so labels can be generated here. */
+  labelsReady: boolean;
   email: string | null;
   /** The logged "on its way" email, once Shipped was ticked. */
   shippedEmail: { at: string } | null;
@@ -46,7 +52,6 @@ export function ShipStep({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({ line1: shipTo?.line1 ?? "", line2: shipTo?.line2 ?? "", city: shipTo?.city ?? "", state: shipTo?.state ?? "", postal_code: shipTo?.postal_code ?? "", country: shipTo?.country ?? "US" });
   const [saving, setSaving] = useState(false);
-  const hasLabel = !!label;
   const field = "h-9 w-full border-b border-border-strong bg-transparent text-[14px] text-ink outline-none placeholder:text-ink-3 focus:border-gold focus-visible:outline-none";
 
   return (
@@ -93,24 +98,19 @@ export function ShipStep({
 
         <div className="flex flex-col gap-2 rounded-xs border border-rule px-[18px] py-4">
           <span className="text-[11px] uppercase tracking-label text-ink-3">Label</span>
-          {hasLabel ? (
-            <>
-              <span className="flex items-center gap-2 text-[15px] text-ink">
-                <CheckCircle size={16} className="shrink-0 text-green" aria-hidden /> Generated {label.generatedAt}{label.service || fields.carrier ? ` · ${label.service || fields.carrier}` : ""}
-              </span>
-              {fields.tracking ? <span className="font-mono text-[13px] text-ink-2">{fields.tracking}</span> : null}
-            </>
-          ) : (
-            <>
+          <LabelCard
+            number={number}
+            label={label}
+            voidedLabels={voidedLabels}
+            ready={labelsReady}
+            disabled={disabled}
+            byHand={
               <div className="grid grid-cols-[110px_1fr] gap-2">
                 <input value={fields.carrier} onChange={(e) => onFields({ ...fields, carrier: e.target.value })} onBlur={onFieldsBlur} disabled={disabled} placeholder="Carrier" aria-label="Carrier" className={field} />
                 <input value={fields.tracking} onChange={(e) => onFields({ ...fields, tracking: e.target.value })} onBlur={onFieldsBlur} disabled={disabled} placeholder="Tracking number" aria-label="Tracking number" className={cn(field, "font-mono")} />
               </div>
-              <span className="flex flex-wrap items-center gap-2 text-[12px] text-ink-3">
-                <Soon size="sm" hint="ShipStation">Generate label</Soon> or enter tracking by hand
-              </span>
-            </>
-          )}
+            }
+          />
         </div>
       </div>
 

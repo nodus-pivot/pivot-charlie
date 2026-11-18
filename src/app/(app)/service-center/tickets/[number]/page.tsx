@@ -10,7 +10,8 @@ import { stepOf } from "@/features/tickets/summary";
 import { ServiceCenterTabs } from "@/components/layout/service-center-tabs";
 import { StepForm } from "@/features/tickets/components/step-form";
 import { TicketFrame } from "@/features/tickets/components/ticket-frame";
-import { getWorkspaceContext } from "@/features/workspaces/queries";
+import { getShipStationStatus, getWorkspaceContext } from "@/features/workspaces/queries";
+import { STUCK_AFTER_MS, money, serviceLabel } from "@/features/labels/rates";
 import { formatDate, formatTime } from "@/lib/format";
 import { slackChannelName } from "@/lib/slack";
 
@@ -26,6 +27,12 @@ function dueText(dueAt: string): string {
   if (days === 1) return "due tomorrow";
   if (days === 0) return "due today";
   return `${-days} day${days === -1 ? "" : "s"} overdue`;
+}
+
+/** A bought label, a purchase in flight, or one that never finished (it carries an error, or it is too old to still be running). */
+function labelStateOf(l: { status: string; error: string | null; created_at: string }): "active" | "creating" | "stuck" {
+  if (l.status === "active") return "active";
+  return l.error || Date.now() - new Date(l.created_at).getTime() > STUCK_AFTER_MS ? "stuck" : "creating";
 }
 
 /** The ticket page. The frame is shared; the open step's form renders under its title in the rail. */
@@ -51,7 +58,12 @@ export default async function TicketPage({ params, searchParams }: PageProps<"/s
     const shippedEmail = detail.messages.find((m) => m.channel === "email" && m.kind === "shipped") ?? null;
     // The live invoice (open, or still being created), else the newest one (paid, expired, voided or failed).
     const invoice = detail.invoices.find((i) => i.status === "open" || i.status === "creating") ?? detail.invoices[0] ?? null;
-    const outboundLabel = detail.labels.find((l) => l.direction === "outbound" && l.status === "active") ?? null;
+    // The ticket's one live outbound label: bought, or a purchase still in flight (or one that never finished).
+    const outbound = detail.labels.filter((l) => l.direction === "outbound");
+    const liveLabel = outbound.find((l) => l.status === "active" || l.status === "creating") ?? null;
+    const labelState = liveLabel ? labelStateOf(liveLabel) : null;
+    const voidedLabels = outbound.filter((l) => l.status === "voided").map((l) => `Voided ${formatDate(l.voided_at ?? l.created_at)} · ${serviceLabel(l.carrier_name, l.service_name)}${l.cost != null ? ` · ${money(l.cost)}` : ""} · ${l.tracking ?? ""}`);
+    const labelsReady = stage === "ship" ? (await getShipStationStatus(t.workspace_id)).configured : false;
     const shipTo = t.return_to_everett ? (ws.current?.fulfillment_address as Address | null) : t.ship_to;
     step = (
       <StepForm
@@ -74,7 +86,7 @@ export default async function TicketPage({ params, searchParams }: PageProps<"/s
           passed: detail.tests.filter((x) => x.attempt === t.test_attempt && x.result === "pass").map((x) => x.kind as TestKind),
           previousFails: detail.tests.filter((x) => x.attempt < t.test_attempt && x.result === "fail").map((x) => ({ attempt: x.attempt, kind: x.kind as TestKind, note: x.note })),
         }}
-        ship={{ carrier: t.ship_carrier ?? "", tracking: t.ship_tracking ?? "", label: outboundLabel ? { generatedAt: formatDate(outboundLabel.created_at), service: outboundLabel.service_name } : null, shipTo, everett: t.return_to_everett, email: t.customer_email, shippedEmailAt: shippedEmail ? `${formatDate(shippedEmail.created_at)} · ${formatTime(shippedEmail.created_at)}` : null }}
+        ship={{ carrier: t.ship_carrier ?? "", tracking: t.ship_tracking ?? "", label: liveLabel && labelState ? { id: liveLabel.id, state: labelState, generatedAt: `${formatDate(liveLabel.created_at)} · ${formatTime(liveLabel.created_at)}`, carrier: liveLabel.carrier_name, service: liveLabel.service_name, tracking: liveLabel.tracking, cost: liveLabel.cost, quoted: liveLabel.quoted_amount, hasPdf: !!liveLabel.pdf_path, note: liveLabel.error } : null, voidedLabels, labelsReady, shipTo, everett: t.return_to_everett, email: t.customer_email, shippedEmailAt: shippedEmail ? `${formatDate(shippedEmail.created_at)} · ${formatTime(shippedEmail.created_at)}` : null }}
         customer={t.customer_name}
         watch={t.watch}
         slackChannel={slackChannelName()}

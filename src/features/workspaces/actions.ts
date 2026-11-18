@@ -37,8 +37,10 @@ const addressInput = z.object({
   state: optional,
   postal_code: optional,
   country: countryField,
+  /** Carriers require a phone number on the sender of a shipping label. */
+  phone: optional,
 });
-export type AddressFields = { name: string; line1: string; line2: string; city: string; state: string; postal_code: string; country: string };
+export type AddressFields = { name: string; line1: string; line2: string; city: string; state: string; postal_code: string; country: string; phone: string };
 
 const workspaceInput = z.object({
   workspaceId: z.uuid(),

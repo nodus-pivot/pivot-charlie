@@ -1152,6 +1152,13 @@ create policy photos_update on storage.objects for update to authenticated
 create policy photos_delete on storage.objects for delete to authenticated
   using (bucket_id = 'photos' and app.photo_path_allowed(name, true));
 
+-- Shipping label PDFs: tickets/<ticket_id>/<label_id>.pdf. Private, and with
+-- no storage policies at all: only the server (service role) reads or writes
+-- it. People get a label through /api/label, which checks ticket_labels first.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('shipping_labels', 'shipping_labels', false, 2097152, array['application/pdf'])
+on conflict (id) do nothing;
+
 -- ================================================================ grants
 grant usage on schema app to authenticated, anon;
 grant execute on all functions in schema app to authenticated;
