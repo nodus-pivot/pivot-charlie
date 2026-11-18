@@ -519,11 +519,10 @@ export async function setPaymentReceived(ticketNumber: string, received: boolean
 const shipInput = z.object({
   carrier: optional,
   tracking: optional,
-  labelUrl: z.preprocess((v) => (typeof v === "string" ? v.trim() : ""), z.string().max(500)).transform((v) => v || null),
 });
-export type ShipInput = { carrier: string; tracking: string; labelUrl: string };
+export type ShipInput = { carrier: string; tracking: string };
 
-/** Carrier, tracking and label on the ticket; autosaved from the Ship step. */
+/** Carrier and tracking typed by hand; autosaved from the Ship step. The database refuses this while a label is active. */
 export async function saveShipping(ticketNumber: string, raw: unknown): Promise<ActionResult> {
   const parsed = shipInput.safeParse(raw);
   if (!parsed.success) return { ok: false, error: "Check the tracking." };
@@ -531,7 +530,7 @@ export async function saveShipping(ticketNumber: string, raw: unknown): Promise<
   if (!t.ok) return t;
   const { error } = await t.supabase
     .from("tickets")
-    .update({ ship_carrier: parsed.data.carrier, ship_tracking: parsed.data.tracking, label_url: parsed.data.labelUrl })
+    .update({ ship_carrier: parsed.data.carrier, ship_tracking: parsed.data.tracking })
     .eq("id", t.id);
   if (error) return { ok: false, error: message(error) };
   refresh(ticketNumber);

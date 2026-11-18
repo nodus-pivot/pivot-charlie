@@ -233,7 +233,7 @@ TICKETS: list[dict] = [
                 "test": step(True, "All pass.", done=1, by=RANE),
                 "payment": step(skipped=True, done=1, by=RANE)},
          tests=PASS3(1),
-         ship=dict(carrier="USPS Priority", tracking="9405 5118 9922 0310 4471 02", label="https://example.com/labels/NW260006.pdf")),
+         ship=dict(carrier="USPS Priority", tracking="9405 5118 9922 0310 4471 02")),
 
     # ---------------------------------------------------------- Closed (7)
     dict(n=7, name="Tom Reyes", email="pengcheng95+demo07@gmail.com", watch="Sector GMT", stage="closed", age=59, coverage="warranty",
@@ -355,7 +355,7 @@ for t in TICKETS:
         f"  ({q(tid)}, {q(t['number'])}, {q(WS)}, {q(NODUS)}, {q(t['watch'])}, {q(stage)}, {q(t.get('source', 'by_hand'))}, {q(t.get('claim'))}, {q(REP)}, "
         f"{q(t['name'])}, {q(t['email'])}, {q(t.get('phone'))}, {q(t['ship_to'])}, {q(t.get('serial'))}, {q(t['issue'])}, {q(t.get('bench_note'))}, "
         f"{q(t.get('coverage'))}, {q(t.get('priority', False))}, {q(t.get('needs_payment', False))}, {q(t.get('payment_amount'))}, {q(t.get('return_to_everett', False))}, "
-        f"{test_attempt}, {q(ship.get('carrier'))}, {q(ship.get('tracking'))}, {q(ship.get('label'))}, {days(closed_at)}, {days(age)}, {days(last_touch)})"
+        f"{test_attempt}, {q(ship.get('carrier'))}, {q(ship.get('tracking'))}, {days(closed_at)}, {days(age)}, {days(last_touch)})"
     )
 
     if t.get("invoice_sent") is not None:
@@ -423,7 +423,7 @@ emit("-- The bench from the handoff: ten open tickets across the steps plus seve
 emit("-- every run; tickets created through the app keep their own ids and are never touched.")
 emit(f"delete from tickets where id in ({', '.join(q(t) for t in ticket_ids)});")
 emit("alter table tickets disable trigger tickets_updated_at;")
-emit("insert into tickets (id, number, workspace_id, brand_id, watch, stage, source, claim_ref, created_by, customer_name, customer_email, customer_phone, ship_to, serial, issue, bench_note, coverage, priority, needs_payment, payment_amount, return_to_everett, test_attempt, ship_carrier, ship_tracking, label_url, closed_at, created_at, updated_at) values")
+emit("insert into tickets (id, number, workspace_id, brand_id, watch, stage, source, claim_ref, created_by, customer_name, customer_email, customer_phone, ship_to, serial, issue, bench_note, coverage, priority, needs_payment, payment_amount, return_to_everett, test_attempt, ship_carrier, ship_tracking, closed_at, created_at, updated_at) values")
 emit(",\n".join(ticket_rows) + ";")
 emit("alter table tickets enable trigger tickets_updated_at;")
 emit()

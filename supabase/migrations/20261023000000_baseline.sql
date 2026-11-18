@@ -26,6 +26,8 @@ create type message_channel as enum ('slack', 'email');
 create type message_kind as enum ('parts_needed', 'cannot_replicate', 'received', 'shipped', 'invoice', 'tested');
 create type message_status as enum ('logged', 'sent', 'failed');
 create type invoice_status as enum ('creating', 'open', 'paid', 'void', 'expired', 'failed');
+create type label_direction as enum ('inbound', 'outbound');
+create type label_status as enum ('creating', 'active', 'voided', 'failed');
 
 -- ================================================================ helpers
 create or replace function app.set_updated_at() returns trigger
@@ -152,9 +154,9 @@ create table tickets (
   return_to_everett boolean not null default false,
 
   test_attempt int not null default 1,
+  -- Typed by hand, or copied from the ticket's active outbound label (ticket_labels).
   ship_carrier text,
   ship_tracking text,
-  label_url text,
 
   search tsvector generated always as (
     to_tsvector('simple',
@@ -243,6 +245,45 @@ create table ticket_invoices (
 );
 create unique index one_live_invoice_per_ticket on ticket_invoices (ticket_id) where status in ('creating', 'open');
 create index ticket_invoices_ticket on ticket_invoices (ticket_id, created_at);
+
+-- Shipping labels bought through ShipStation: one row per label ever bought.
+-- inbound = customer to the bench, outbound = bench to the customer (or Everett).
+-- The server inserts a `creating` row BEFORE it calls ShipStation; that row
+-- claims the slot, so two clicks can never buy two labels. It then becomes
+-- `active` (bought) or `failed`; voiding an active label frees the slot.
+-- Only the service role writes this table.
+create table ticket_labels (
+  id uuid primary key default gen_random_uuid(),
+  ticket_id uuid not null references tickets(id) on delete cascade,
+  direction label_direction not null,
+  status label_status not null default 'creating',
+  shipstation_label_id text unique,
+  shipstation_shipment_id text,
+  carrier_id text,
+  carrier_code text,
+  carrier_name text,
+  service_code text,
+  service_name text,
+  tracking text,
+  quoted_amount numeric(10,2),
+  cost numeric(10,2),
+  currency text not null default 'usd',
+  ship_from jsonb,
+  ship_to jsonb,
+  signature_required boolean not null default false,
+  pdf_path text,
+  error text,
+  created_by uuid references profiles(id),
+  created_at timestamptz not null default now(),
+  voided_by uuid references profiles(id),
+  voided_at timestamptz,
+  constraint bought_label_is_identified check (
+    status in ('creating', 'failed') or (shipstation_label_id is not null and coalesce(btrim(tracking), '') <> '')
+  )
+);
+-- One live label per direction per ticket.
+create unique index one_live_label_per_direction on ticket_labels (ticket_id, direction) where status in ('creating', 'active');
+create index ticket_labels_ticket on ticket_labels (ticket_id, created_at);
 
 -- Time / Water / Looks per attempt. A Fail sends the ticket back to Repair and
 -- the next visit to Test starts a new attempt; earlier attempts stay.
@@ -528,6 +569,63 @@ end $$;
 create trigger tickets_brand_guard before insert or update of brand_id, workspace_id on tickets
   for each row execute function app.ticket_brand_guard();
 
+-- Labels move one way only: creating -> active | failed, active -> voided.
+-- A label never changes ticket or direction, and none is bought on a closed ticket.
+create or replace function app.ticket_label_guard() returns trigger
+language plpgsql as $$
+begin
+  if tg_op = 'INSERT' then
+    if (select stage from tickets where id = new.ticket_id) = 'closed' then
+      raise exception 'the ticket is closed';
+    end if;
+    return new;
+  end if;
+  if new.ticket_id <> old.ticket_id or new.direction <> old.direction then
+    raise exception 'a label stays on its ticket and direction';
+  end if;
+  if new.status <> old.status then
+    if not ((old.status = 'creating' and new.status in ('active', 'failed'))
+         or (old.status = 'active' and new.status = 'voided')) then
+      raise exception 'a % label cannot become %', old.status, new.status;
+    end if;
+    if new.status = 'voided' and new.voided_at is null then new.voided_at := now(); end if;
+  end if;
+  return new;
+end $$;
+create trigger ticket_labels_guard before insert or update on ticket_labels
+  for each row execute function app.ticket_label_guard();
+
+-- The active outbound label is the ticket's tracking: copy it on, and take it
+-- off again when the label is voided.
+create or replace function app.ticket_label_sync() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.direction <> 'outbound' then return new; end if;
+  if new.status = 'active' and (tg_op = 'INSERT' or old.status <> 'active') then
+    update tickets set ship_carrier = coalesce(new.carrier_name, new.carrier_code), ship_tracking = new.tracking where id = new.ticket_id;
+  elsif tg_op = 'UPDATE' and old.status = 'active' and new.status = 'voided' then
+    update tickets set ship_carrier = null, ship_tracking = null where id = new.ticket_id;
+  end if;
+  return new;
+end $$;
+create trigger ticket_labels_sync after insert or update of status on ticket_labels
+  for each row execute function app.ticket_label_sync();
+
+-- While an outbound label is active, nobody retypes the tracking by hand:
+-- void the label first. (The sync trigger above runs one level deeper and passes.)
+create or replace function app.ticket_tracking_guard() returns trigger
+language plpgsql as $$
+begin
+  if pg_trigger_depth() = 1
+     and (new.ship_carrier is distinct from old.ship_carrier or new.ship_tracking is distinct from old.ship_tracking)
+     and exists (select 1 from ticket_labels l where l.ticket_id = new.id and l.direction = 'outbound' and l.status = 'active') then
+    raise exception 'void the label before changing the tracking';
+  end if;
+  return new;
+end $$;
+create trigger tickets_tracking_guard before update of ship_carrier, ship_tracking on tickets
+  for each row execute function app.ticket_tracking_guard();
+
 -- ================================================================ write-back queue
 create or replace function app.queue_writeback(p_ticket uuid, p_column text, p_value text)
 returns void language plpgsql security definer set search_path = public as $$
@@ -622,7 +720,8 @@ begin
       v_payload := '{"payment_override": true}'::jsonb;
     end if;
   elsif t.stage = 'ship' then
-    if coalesce(trim(t.ship_tracking), '') = '' and coalesce(trim(t.label_url), '') = '' then
+    if coalesce(trim(t.ship_tracking), '') = ''
+       and not exists (select 1 from ticket_labels l where l.ticket_id = p_ticket and l.direction = 'outbound' and l.status = 'active') then
       raise exception 'generate a label or enter the tracking number';
     end if;
   end if;
@@ -815,7 +914,7 @@ select
   (t.stage = 'payment' and t.needs_payment and pay.answer is distinct from true) as awaiting_payment,
   coalesce(pay.answer, false) as payment_received,
   (select count(*) from ticket_tests x where x.ticket_id = t.id and x.attempt = t.test_attempt and x.result = 'pass')::int as tests_passed,
-  (coalesce(trim(t.ship_tracking), '') <> '' or coalesce(trim(t.label_url), '') <> '') as ship_ready,
+  (coalesce(trim(t.ship_tracking), '') <> '' or exists (select 1 from ticket_labels l where l.ticket_id = t.id and l.direction = 'outbound' and l.status = 'active')) as ship_ready,
   case when rep.skipped then 'nothing wrong' else nullif(trim(rep.notes), '') end as outcome,
   lm.reply_count as slack_replies,
   lm.kind as slack_kind,
@@ -933,6 +1032,7 @@ alter table tickets enable row level security;
 alter table ticket_steps enable row level security;
 alter table ticket_messages enable row level security;
 alter table ticket_invoices enable row level security;
+alter table ticket_labels enable row level security;
 alter table ticket_tests enable row level security;
 alter table ticket_photos enable row level security;
 alter table ticket_events enable row level security;
@@ -996,6 +1096,11 @@ create policy ticket_invoices_insert on ticket_invoices for insert to authentica
 create policy ticket_invoices_update on ticket_invoices for update to authenticated
   using (app.ticket_in_scope(ticket_id)) with check (app.ticket_in_scope(ticket_id));
 
+-- Labels are read by anyone who sees the ticket and written only by the server.
+create policy ticket_labels_read on ticket_labels for select to authenticated
+  using (app.ticket_in_scope(ticket_id));
+revoke insert, update, delete, truncate on ticket_labels from authenticated, anon;
+
 create policy ticket_tests_all on ticket_tests for all to authenticated
   using (app.ticket_in_scope(ticket_id)) with check (app.ticket_in_scope(ticket_id));
 create policy ticket_photos_all on ticket_photos for all to authenticated
@@ -1054,6 +1159,9 @@ revoke execute on function app.queue_writeback(uuid, text, text) from authentica
 revoke execute on function app.mark_step_done(uuid, stage, boolean) from authenticated;
 revoke execute on function app.payment_step_writeback() from authenticated;
 revoke execute on function app.ticket_brand_guard() from authenticated;
+revoke execute on function app.ticket_label_guard() from authenticated;
+revoke execute on function app.ticket_label_sync() from authenticated;
+revoke execute on function app.ticket_tracking_guard() from authenticated;
 grant execute on function advance(uuid, boolean) to authenticated;
 grant execute on function send_back(uuid, stage) to authenticated;
 grant execute on function skip_to_ship(uuid) to authenticated;

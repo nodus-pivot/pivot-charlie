@@ -15,6 +15,7 @@ export type MessageRow = Tables["ticket_messages"]["Row"];
 export type TestRow = Tables["ticket_tests"]["Row"];
 export type PhotoRow = Tables["ticket_photos"]["Row"];
 export type InvoiceRow = Tables["ticket_invoices"]["Row"];
+export type LabelRow = Tables["ticket_labels"]["Row"];
 export type EventRow = Tables["ticket_events"]["Row"] & { actor_name: string | null };
 
 export type TicketDetail = {
@@ -24,6 +25,8 @@ export type TicketDetail = {
   messages: MessageRow[];
   /** Newest first; the open one (if any) was checked against Stripe on this load. */
   invoices: InvoiceRow[];
+  /** Every shipping label bought for the ticket, newest first. */
+  labels: LabelRow[];
   tests: TestRow[];
   photos: PhotoRow[];
   events: EventRow[];
@@ -36,10 +39,11 @@ export const getTicketDetail = cache(async (number: string): Promise<TicketDetai
   const { data: ticket } = await supabase.from("tickets").select("*").eq("number", number).maybeSingle();
   if (!ticket) return null;
 
-  const [steps, messages, invoices, tests, photos, events, sheetRow] = await Promise.all([
+  const [steps, messages, invoices, labels, tests, photos, events, sheetRow] = await Promise.all([
     supabase.from("ticket_steps").select("*").eq("ticket_id", ticket.id),
     supabase.from("ticket_messages").select("*").eq("ticket_id", ticket.id).order("created_at"),
     supabase.from("ticket_invoices").select("*").eq("ticket_id", ticket.id).order("created_at", { ascending: false }),
+    supabase.from("ticket_labels").select("*").eq("ticket_id", ticket.id).order("created_at", { ascending: false }),
     supabase.from("ticket_tests").select("*").eq("ticket_id", ticket.id).order("created_at"),
     supabase.from("ticket_photos").select("*").eq("ticket_id", ticket.id).order("sort"),
     supabase.from("ticket_events").select("*").eq("ticket_id", ticket.id).order("created_at"),
@@ -77,6 +81,7 @@ export const getTicketDetail = cache(async (number: string): Promise<TicketDetai
       })),
     messages: messageRows,
     invoices: invoiceRows,
+    labels: labels.data ?? [],
     tests: tests.data ?? [],
     photos: photos.data ?? [],
     events: (events.data ?? []).map((e) => ({ ...e, actor_name: e.actor_id ? (nameOf.get(e.actor_id) ?? null) : null })),

@@ -380,6 +380,116 @@ export type Database = {
           },
         ]
       }
+      ticket_labels: {
+        Row: {
+          carrier_code: string | null
+          carrier_id: string | null
+          carrier_name: string | null
+          cost: number | null
+          created_at: string
+          created_by: string | null
+          currency: string
+          direction: Database["public"]["Enums"]["label_direction"]
+          error: string | null
+          id: string
+          pdf_path: string | null
+          quoted_amount: number | null
+          service_code: string | null
+          service_name: string | null
+          ship_from: Json | null
+          ship_to: Json | null
+          shipstation_label_id: string | null
+          shipstation_shipment_id: string | null
+          signature_required: boolean
+          status: Database["public"]["Enums"]["label_status"]
+          ticket_id: string
+          tracking: string | null
+          voided_at: string | null
+          voided_by: string | null
+        }
+        Insert: {
+          carrier_code?: string | null
+          carrier_id?: string | null
+          carrier_name?: string | null
+          cost?: number | null
+          created_at?: string
+          created_by?: string | null
+          currency?: string
+          direction: Database["public"]["Enums"]["label_direction"]
+          error?: string | null
+          id?: string
+          pdf_path?: string | null
+          quoted_amount?: number | null
+          service_code?: string | null
+          service_name?: string | null
+          ship_from?: Json | null
+          ship_to?: Json | null
+          shipstation_label_id?: string | null
+          shipstation_shipment_id?: string | null
+          signature_required?: boolean
+          status?: Database["public"]["Enums"]["label_status"]
+          ticket_id: string
+          tracking?: string | null
+          voided_at?: string | null
+          voided_by?: string | null
+        }
+        Update: {
+          carrier_code?: string | null
+          carrier_id?: string | null
+          carrier_name?: string | null
+          cost?: number | null
+          created_at?: string
+          created_by?: string | null
+          currency?: string
+          direction?: Database["public"]["Enums"]["label_direction"]
+          error?: string | null
+          id?: string
+          pdf_path?: string | null
+          quoted_amount?: number | null
+          service_code?: string | null
+          service_name?: string | null
+          ship_from?: Json | null
+          ship_to?: Json | null
+          shipstation_label_id?: string | null
+          shipstation_shipment_id?: string | null
+          signature_required?: boolean
+          status?: Database["public"]["Enums"]["label_status"]
+          ticket_id?: string
+          tracking?: string | null
+          voided_at?: string | null
+          voided_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ticket_labels_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ticket_labels_ticket_id_fkey"
+            columns: ["ticket_id"]
+            isOneToOne: false
+            referencedRelation: "ticket_board"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ticket_labels_ticket_id_fkey"
+            columns: ["ticket_id"]
+            isOneToOne: false
+            referencedRelation: "tickets"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ticket_labels_voided_by_fkey"
+            columns: ["voided_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       ticket_messages: {
         Row: {
           body: string
@@ -635,7 +745,6 @@ export type Database = {
           customer_phone: string | null
           id: string
           issue: string | null
-          label_url: string | null
           needs_payment: boolean
           number: string
           payment_amount: number | null
@@ -668,7 +777,6 @@ export type Database = {
           customer_phone?: string | null
           id?: string
           issue?: string | null
-          label_url?: string | null
           needs_payment?: boolean
           number: string
           payment_amount?: number | null
@@ -701,7 +809,6 @@ export type Database = {
           customer_phone?: string | null
           id?: string
           issue?: string | null
-          label_url?: string | null
           needs_payment?: boolean
           number?: string
           payment_amount?: number | null
@@ -909,6 +1016,8 @@ export type Database = {
         | "void"
         | "expired"
         | "failed"
+      label_direction: "inbound" | "outbound"
+      label_status: "creating" | "active" | "voided" | "failed"
       member_role: "owner" | "admin" | "brand_rep" | "watchmaker"
       message_channel: "slack" | "email"
       message_kind:
@@ -1063,6 +1172,8 @@ export const Constants = {
     Enums: {
       coverage: ["warranty", "paid"],
       invoice_status: ["creating", "open", "paid", "void", "expired", "failed"],
+      label_direction: ["inbound", "outbound"],
+      label_status: ["creating", "active", "voided", "failed"],
       member_role: ["owner", "admin", "brand_rep", "watchmaker"],
       message_channel: ["slack", "email"],
       message_kind: [

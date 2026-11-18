@@ -1,6 +1,6 @@
 # ShipStation labels: plan
 
-Status: approved Nov 16, 2026. Round 1 built and applied to the database Nov 17; saving a real key is untested until Wes provides one. One round at a time, stop for review after each.
+Status: approved Nov 16, 2026. Rounds 1 and 2 built and applied to the database Nov 17. One round at a time, stop for review after each.
 
 Scope: ShipStation API V2 only, one key per workspace. Pivot buys and voids
 labels. It does not touch orders, tags or the "Cleared to Ship" workflow.
@@ -88,6 +88,16 @@ Access
 - Read: anyone who can see the ticket.
 - Insert and update: server only (service role), after the action checks the
   caller may act on the step.
+
+Also enforced in the database (built Nov 17)
+- Status moves one way: creating → active or failed, active → voided.
+- An active or voided row must carry the ShipStation label id and tracking.
+- A label never changes ticket or direction; none is bought on a closed ticket.
+- While an outbound label is active, tracking cannot be retyped by hand.
+- `carrier_name` was added (the friendly name copied onto the ticket).
+
+Not handled yet: a `creating` row left behind if the server dies mid-purchase.
+Round 4 must detect a stale one and let an admin resolve it.
 
 Pre-launch rule still applies: edit the baseline migration, reset, reseed.
 

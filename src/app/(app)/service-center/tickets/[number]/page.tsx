@@ -51,6 +51,7 @@ export default async function TicketPage({ params, searchParams }: PageProps<"/s
     const shippedEmail = detail.messages.find((m) => m.channel === "email" && m.kind === "shipped") ?? null;
     // The live invoice (open, or still being created), else the newest one (paid, expired, voided or failed).
     const invoice = detail.invoices.find((i) => i.status === "open" || i.status === "creating") ?? detail.invoices[0] ?? null;
+    const outboundLabel = detail.labels.find((l) => l.direction === "outbound" && l.status === "active") ?? null;
     const shipTo = t.return_to_everett ? (ws.current?.fulfillment_address as Address | null) : t.ship_to;
     step = (
       <StepForm
@@ -73,7 +74,7 @@ export default async function TicketPage({ params, searchParams }: PageProps<"/s
           passed: detail.tests.filter((x) => x.attempt === t.test_attempt && x.result === "pass").map((x) => x.kind as TestKind),
           previousFails: detail.tests.filter((x) => x.attempt < t.test_attempt && x.result === "fail").map((x) => ({ attempt: x.attempt, kind: x.kind as TestKind, note: x.note })),
         }}
-        ship={{ carrier: t.ship_carrier ?? "", tracking: t.ship_tracking ?? "", labelUrl: t.label_url ?? "", shipTo, everett: t.return_to_everett, email: t.customer_email, shippedEmailAt: shippedEmail ? `${formatDate(shippedEmail.created_at)} · ${formatTime(shippedEmail.created_at)}` : null }}
+        ship={{ carrier: t.ship_carrier ?? "", tracking: t.ship_tracking ?? "", label: outboundLabel ? { generatedAt: formatDate(outboundLabel.created_at), service: outboundLabel.service_name } : null, shipTo, everett: t.return_to_everett, email: t.customer_email, shippedEmailAt: shippedEmail ? `${formatDate(shippedEmail.created_at)} · ${formatTime(shippedEmail.created_at)}` : null }}
         customer={t.customer_name}
         watch={t.watch}
         slackChannel={slackChannelName()}

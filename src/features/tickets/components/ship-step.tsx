@@ -12,7 +12,9 @@ import { cn } from "@/lib/utils";
  * D7: the Ship-to card (with Edit), the Label card (generated label or
  * carrier + tracking typed by hand) and the customer email line.
  */
-export type ShipFields = { carrier: string; tracking: string; labelUrl: string };
+export type ShipFields = { carrier: string; tracking: string };
+/** The ticket's active outbound label, bought through ShipStation. */
+export type ShipLabel = { generatedAt: string; service: string | null };
 
 export function ShipStep({
   name,
@@ -22,7 +24,7 @@ export function ShipStep({
   fields,
   onFields,
   onFieldsBlur,
-  labelGeneratedAt,
+  label,
   email,
   shippedEmail,
   disabled,
@@ -35,7 +37,7 @@ export function ShipStep({
   fields: ShipFields;
   onFields: (f: ShipFields) => void;
   onFieldsBlur: () => void;
-  labelGeneratedAt: string | null;
+  label: ShipLabel | null;
   email: string | null;
   /** The logged "on its way" email, once Shipped was ticked. */
   shippedEmail: { at: string } | null;
@@ -44,7 +46,7 @@ export function ShipStep({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({ line1: shipTo?.line1 ?? "", line2: shipTo?.line2 ?? "", city: shipTo?.city ?? "", state: shipTo?.state ?? "", postal_code: shipTo?.postal_code ?? "", country: shipTo?.country ?? "US" });
   const [saving, setSaving] = useState(false);
-  const hasLabel = !!fields.labelUrl.trim();
+  const hasLabel = !!label;
   const field = "h-9 w-full border-b border-border-strong bg-transparent text-[14px] text-ink outline-none placeholder:text-ink-3 focus:border-gold focus-visible:outline-none";
 
   return (
@@ -94,10 +96,9 @@ export function ShipStep({
           {hasLabel ? (
             <>
               <span className="flex items-center gap-2 text-[15px] text-ink">
-                <CheckCircle size={16} className="shrink-0 text-green" aria-hidden /> Generated{labelGeneratedAt ? ` ${labelGeneratedAt}` : ""}{fields.carrier ? ` · ${fields.carrier}` : ""}
+                <CheckCircle size={16} className="shrink-0 text-green" aria-hidden /> Generated {label.generatedAt}{label.service || fields.carrier ? ` · ${label.service || fields.carrier}` : ""}
               </span>
               {fields.tracking ? <span className="font-mono text-[13px] text-ink-2">{fields.tracking}</span> : null}
-              <a href={fields.labelUrl} target="_blank" rel="noreferrer" className="text-[12px] text-gold hover:text-gold-light">Print label</a>
             </>
           ) : (
             <>
