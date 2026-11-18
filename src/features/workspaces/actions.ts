@@ -10,6 +10,7 @@ import { createClient } from "@/lib/supabase/server";
 import { countryField } from "@/features/intake/schema";
 import { postSlack } from "@/lib/slack";
 import { sendMail } from "@/lib/mail";
+import { checkShipStationKey, shipstationKey } from "@/lib/shipstation";
 
 const ONE_YEAR = 60 * 60 * 24 * 365;
 
@@ -148,4 +149,57 @@ export async function sendMailTest(workspaceId: string, to: string): Promise<WsR
     text: `Hi, this is a test from Pivot sent by ${ctx.user.profile.display_name}. If you can read this, Pivot can email customers from this mailbox.`,
   });
   return r.ok ? { ok: true } : { ok: false, error: r.error };
+}
+
+/* ---------------------------------------------------------------- ShipStation key */
+
+export type ShipStationResult = { ok: true; carriers: string[] } | { ok: false; error: string };
+
+const keyInput = z.object({
+  workspaceId: z.uuid(),
+  key: z.string().trim().min(8, "Paste the API key.").max(200, "That is too long to be an API key.").regex(/^\S+$/, "An API key has no spaces."),
+});
+
+/**
+ * Save or replace the workspace's ShipStation key. The key is tried against
+ * ShipStation first; one that fails is never stored, and on a replace the
+ * key already in place keeps working.
+ */
+export async function saveShipStationKey(workspaceId: string, key: string): Promise<ShipStationResult> {
+  const parsed = keyInput.safeParse({ workspaceId, key });
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Paste the API key." };
+  const ctx = await adminContext(parsed.data.workspaceId);
+  if (!ctx.ok) return ctx;
+  const check = await checkShipStationKey(parsed.data.key);
+  if (!check.ok) return check;
+  const { error } = await ctx.supabase.rpc("set_shipstation_key", { p_workspace: parsed.data.workspaceId, p_key: parsed.data.key });
+  if (error) return { ok: false, error: error.message };
+  revalidatePath("/ops/workspace");
+  return check;
+}
+
+/** Disconnect ShipStation: the key is deleted from the vault. */
+export async function removeShipStationKey(workspaceId: string): Promise<WsResult> {
+  if (!z.uuid().safeParse(workspaceId).success) return { ok: false, error: "Reload and try again." };
+  const ctx = await adminContext(workspaceId);
+  if (!ctx.ok) return ctx;
+  const { error } = await ctx.supabase.rpc("clear_shipstation_key", { p_workspace: workspaceId });
+  if (error) return { ok: false, error: error.message };
+  revalidatePath("/ops/workspace");
+  return { ok: true };
+}
+
+/** Try the stored key against ShipStation and name the carriers on the account. */
+export async function testShipStation(workspaceId: string): Promise<ShipStationResult> {
+  if (!z.uuid().safeParse(workspaceId).success) return { ok: false, error: "Reload and try again." };
+  const ctx = await adminContext(workspaceId);
+  if (!ctx.ok) return ctx;
+  let key: string | null;
+  try {
+    key = await shipstationKey(workspaceId);
+  } catch {
+    return { ok: false, error: "Could not read the stored key. Try again." };
+  }
+  if (!key) return { ok: false, error: "No ShipStation key is saved for this workspace." };
+  return checkShipStationKey(key);
 }

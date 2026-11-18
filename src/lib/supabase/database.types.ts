@@ -759,6 +759,8 @@ export type Database = {
           fulfillment_address: Json | null
           id: string
           name: string
+          shipstation_key_hint: string | null
+          shipstation_key_set_at: string | null
           slug: string
           ticket_prefix: string
           updated_at: string
@@ -769,6 +771,8 @@ export type Database = {
           fulfillment_address?: Json | null
           id?: string
           name: string
+          shipstation_key_hint?: string | null
+          shipstation_key_set_at?: string | null
           slug: string
           ticket_prefix: string
           updated_at?: string
@@ -779,6 +783,8 @@ export type Database = {
           fulfillment_address?: Json | null
           id?: string
           name?: string
+          shipstation_key_hint?: string | null
+          shipstation_key_set_at?: string | null
           slug?: string
           ticket_prefix?: string
           updated_at?: string
@@ -852,6 +858,10 @@ export type Database = {
         Args: { p_override?: boolean; p_ticket: string }
         Returns: Database["public"]["Enums"]["stage"]
       }
+      clear_shipstation_key: {
+        Args: { p_workspace: string }
+        Returns: undefined
+      }
       create_ticket: {
         Args: { p: Json }
         Returns: {
@@ -867,6 +877,7 @@ export type Database = {
         Args: { p_email: string; p_number: string }
         Returns: Json
       }
+      get_shipstation_key: { Args: { p_workspace: string }; Returns: string }
       my_real_grants: {
         Args: never
         Returns: {
@@ -878,6 +889,10 @@ export type Database = {
       reopen: { Args: { p_ticket: string }; Returns: undefined }
       send_back: {
         Args: { p_ticket: string; p_to: Database["public"]["Enums"]["stage"] }
+        Returns: undefined
+      }
+      set_shipstation_key: {
+        Args: { p_key: string; p_workspace: string }
         Returns: undefined
       }
       skip_to_ship: {

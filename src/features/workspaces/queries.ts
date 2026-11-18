@@ -55,3 +55,12 @@ export async function listWorkspaceBrands(workspaceId: string): Promise<BrandSum
   for (const t of tickets ?? []) by.set(t.brand_id, (by.get(t.brand_id) ?? 0) + 1);
   return (brands ?? []).map((b) => ({ ...b, tickets: by.get(b.id) ?? 0 }));
 }
+
+export type ShipStationStatus = { configured: boolean; hint: string | null; setAt: string | null };
+
+/** Whether the workspace has a ShipStation key, with its last four characters. The key itself stays in the vault. */
+export async function getShipStationStatus(workspaceId: string): Promise<ShipStationStatus> {
+  const supabase = await createClient();
+  const { data } = await supabase.from("workspaces").select("shipstation_key_hint, shipstation_key_set_at").eq("id", workspaceId).maybeSingle();
+  return { configured: !!data?.shipstation_key_set_at, hint: data?.shipstation_key_hint ?? null, setAt: data?.shipstation_key_set_at ?? null };
+}

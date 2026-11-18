@@ -9,18 +9,20 @@ import { CountrySelect } from "@/components/ui/country-select";
 import { Eyebrow } from "@/components/ui/eyebrow";
 import type { Address } from "@/lib/address";
 import { cn } from "@/lib/utils";
-import { createBrand, renameBrand, sendMailTest, sendSlackTest, setBrandActive, updateWorkspace, type AddressFields } from "../actions";
+import { createBrand, removeShipStationKey, renameBrand, saveShipStationKey, sendMailTest, sendSlackTest, setBrandActive, testShipStation, updateWorkspace, type AddressFields } from "../actions";
 import type { BrandSummary, Workspace } from "../queries";
 
 const field = "h-10 w-full border-b border-border-strong bg-transparent text-[15px] text-ink outline-none placeholder:text-ink-3 focus:border-gold focus-visible:outline-none";
 const label = "flex flex-col gap-1.5 text-[11px] uppercase tracking-label text-ink-3";
+
+type ShipStationProps = { configured: boolean; hint: string | null; setOn: string | null };
 
 function fields(a: Address | null | undefined): AddressFields {
   return { name: a?.name ?? "", line1: a?.line1 ?? "", line2: a?.line2 ?? "", city: a?.city ?? "", state: a?.state ?? "", postal_code: a?.postal_code ?? "", country: a?.country ?? "US" };
 }
 
 /** Ops › Workspace: operating details, the two addresses that tickets use, and the brands. */
-export function WorkspaceSettings({ workspace, brands, isOwner, slack, mail, myEmail }: { workspace: Workspace; brands: BrandSummary[]; isOwner: boolean; slack: { configured: boolean; channel: string | null }; mail: { configured: boolean; enabled: boolean; from: string | null }; myEmail: string }) {
+export function WorkspaceSettings({ workspace, brands, isOwner, slack, mail, shipstation, myEmail }: { workspace: Workspace; brands: BrandSummary[]; isOwner: boolean; slack: { configured: boolean; channel: string | null }; mail: { configured: boolean; enabled: boolean; from: string | null }; shipstation: ShipStationProps; myEmail: string }) {
   const router = useRouter();
   const [name, setName] = useState(workspace.name);
   const [prefix, setPrefix] = useState(workspace.ticket_prefix);
@@ -70,7 +72,7 @@ export function WorkspaceSettings({ workspace, brands, isOwner, slack, mail, myE
       </form>
 
       <Brands workspaceId={workspace.id} brands={brands} isOwner={isOwner} />
-      <Integrations workspaceId={workspace.id} slack={slack} mail={mail} myEmail={myEmail} />
+      <Integrations workspaceId={workspace.id} slack={slack} mail={mail} shipstation={shipstation} myEmail={myEmail} />
     </section>
   );
 }
@@ -165,7 +167,7 @@ function Brands({ workspaceId, brands, isOwner }: { workspaceId: string; brands:
   );
 }
 
-function Integrations({ workspaceId, slack, mail, myEmail }: { workspaceId: string; slack: { configured: boolean; channel: string | null }; mail: { configured: boolean; enabled: boolean; from: string | null }; myEmail: string }) {
+function Integrations({ workspaceId, slack, mail, shipstation, myEmail }: { workspaceId: string; slack: { configured: boolean; channel: string | null }; mail: { configured: boolean; enabled: boolean; from: string | null }; shipstation: ShipStationProps; myEmail: string }) {
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [mailResult, setMailResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [to, setTo] = useState(myEmail);
@@ -189,7 +191,7 @@ function Integrations({ workspaceId, slack, mail, myEmail }: { workspaceId: stri
     <div className="flex max-w-[980px] flex-col gap-4">
       <div className="flex flex-col gap-1">
         <Eyebrow>Integrations</Eyebrow>
-        <p className="text-[13px] text-ink-3">Parts requests and customer address changes post to one Slack channel; customer emails go out from one mailbox. Tokens and passwords live in the hosting settings, not here.</p>
+        <p className="text-[13px] text-ink-3">Parts requests and customer address changes post to one Slack channel; customer emails go out from one mailbox; shipping labels are bought on this workspace&apos;s ShipStation account. Slack and email credentials live in the hosting settings. The ShipStation key is saved here, encrypted.</p>
       </div>
       <div className="flex flex-wrap items-center gap-4 border-t border-rule py-3.5">
         <span className="flex flex-1 items-baseline gap-3">
@@ -218,6 +220,114 @@ function Integrations({ workspaceId, slack, mail, myEmail }: { workspaceId: stri
         <Button size="sm" disabled={!mail.configured || mailPending || !to.trim()} onClick={testMail}>{mailPending ? "Sending…" : "Send a test email"}</Button>
       </div>
       {mailResult ? <p role={mailResult.ok ? "status" : "alert"} className={cn("text-[13px]", mailResult.ok ? "text-green" : "text-coral")}>{mailResult.text}</p> : null}
+      <ShipStationRow workspaceId={workspaceId} shipstation={shipstation} />
     </div>
+  );
+}
+
+function carrierList(carriers: string[]): string {
+  return carriers.length ? `Carriers on the account: ${carriers.join(", ")}.` : "No carriers are connected on the account yet.";
+}
+
+/**
+ * The workspace's ShipStation API key. Write-only: once saved, only its last
+ * four characters come back. Save and Replace try the key against ShipStation
+ * before storing it, so a bad key never replaces a working one.
+ */
+function ShipStationRow({ workspaceId, shipstation }: { workspaceId: string; shipstation: ShipStationProps }) {
+  const router = useRouter();
+  const [mode, setMode] = useState<"idle" | "editing" | "removing">("idle");
+  const [key, setKey] = useState("");
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const [pending, start] = useTransition();
+  const editing = mode === "editing" || !shipstation.configured;
+
+  function save() {
+    setResult(null);
+    start(async () => {
+      const r = await saveShipStationKey(workspaceId, key);
+      if (!r.ok) {
+        setResult({ ok: false, text: shipstation.configured ? `${r.error} The key already saved is still in use.` : r.error });
+        return;
+      }
+      setKey("");
+      setMode("idle");
+      setResult({ ok: true, text: `Key saved. ${carrierList(r.carriers)}` });
+      router.refresh();
+    });
+  }
+  function test() {
+    setResult(null);
+    start(async () => {
+      const r = await testShipStation(workspaceId);
+      setResult(r.ok ? { ok: true, text: `Connected. ${carrierList(r.carriers)}` } : { ok: false, text: r.error });
+    });
+  }
+  function remove() {
+    setResult(null);
+    start(async () => {
+      const r = await removeShipStationKey(workspaceId);
+      if (!r.ok) {
+        setResult({ ok: false, text: r.error });
+        return;
+      }
+      setMode("idle");
+      setResult({ ok: true, text: "Key removed. ShipStation is disconnected." });
+      router.refresh();
+    });
+  }
+
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-4 border-b border-rule pb-3.5">
+        <span className="flex flex-1 flex-wrap items-baseline gap-3">
+          <span className="font-display text-[22px] font-semibold text-ink">ShipStation</span>
+          {shipstation.configured ? <Chip tone="green">configured</Chip> : <Chip tone="amber">not configured</Chip>}
+          {shipstation.configured ? (
+            <span className="font-mono text-xs text-ink-3">key ends in {shipstation.hint ?? "…"}{shipstation.setOn ? ` · saved ${shipstation.setOn}` : ""}</span>
+          ) : null}
+        </span>
+        {shipstation.configured && mode === "idle" ? (
+          <span className="flex flex-wrap gap-2">
+            <Button size="sm" disabled={pending} onClick={test}>{pending ? "Working…" : "Test connection"}</Button>
+            <Button size="sm" disabled={pending} onClick={() => { setResult(null); setMode("editing"); }}>Replace key</Button>
+            <Button size="sm" disabled={pending} onClick={() => { setResult(null); setMode("removing"); }}>Remove</Button>
+          </span>
+        ) : null}
+      </div>
+      {mode === "removing" ? (
+        <div className="flex flex-wrap items-center gap-3 border border-rule bg-panel p-4">
+          <p className="flex-1 text-[13px] text-ink-2">Remove the key? Nobody can generate a label until a new one is saved. Labels already bought stay on their tickets.</p>
+          <Button size="sm" variant="ghost" disabled={pending} onClick={() => setMode("idle")}>Cancel</Button>
+          <Button size="sm" variant="primary" disabled={pending} onClick={remove}>{pending ? "Removing…" : "Remove key"}</Button>
+        </div>
+      ) : editing ? (
+        <form onSubmit={(e) => { e.preventDefault(); save(); }} className="flex flex-wrap items-end gap-3 border border-rule bg-panel p-4">
+          <label className={`${label} min-w-[260px] flex-1`}>
+            {shipstation.configured ? "New API key" : "API key"}
+            <input
+              value={key}
+              onChange={(e) => setKey(e.target.value)}
+              type="password"
+              name="shipstation-api-key"
+              autoComplete="off"
+              spellCheck={false}
+              data-1p-ignore
+              data-lpignore="true"
+              placeholder="V2 key from ShipStation › Settings › Account › API Settings"
+              className={`${field} font-mono`}
+              autoFocus={mode === "editing"}
+              required
+            />
+            <span className="text-[11px] normal-case tracking-normal text-ink-3">
+              {shipstation.configured ? "Pivot tries the new key first. If ShipStation rejects it, the current key stays." : "Pivot tries the key with ShipStation before saving it. After that it is never shown again."}
+            </span>
+          </label>
+          {shipstation.configured ? <Button size="sm" variant="ghost" type="button" disabled={pending} onClick={() => { setKey(""); setMode("idle"); }}>Cancel</Button> : null}
+          <Button size="sm" variant="primary" type="submit" disabled={pending || !key.trim()}>{pending ? "Checking…" : shipstation.configured ? "Replace key" : "Save key"}</Button>
+        </form>
+      ) : null}
+      {result ? <p role={result.ok ? "status" : "alert"} className={cn("text-[13px]", result.ok ? "text-green" : "text-coral")}>{result.text}</p> : null}
+    </>
   );
 }

@@ -8,6 +8,8 @@
 -- computed in the ticket_board view, never stored.
 
 create extension if not exists citext;
+-- Vault keeps integration keys encrypted at rest (Supabase installs it by default).
+create extension if not exists supabase_vault with schema vault;
 create schema if not exists app;
 
 -- ================================================================ enums
@@ -41,6 +43,10 @@ create table workspaces (
   ticket_prefix text not null,
   bench_address jsonb,
   fulfillment_address jsonb,
+  -- The ShipStation key itself lives in Vault as "shipstation:<workspace id>".
+  -- These two only say that one is set; set_shipstation_key() writes them.
+  shipstation_key_hint text,
+  shipstation_key_set_at timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -458,6 +464,44 @@ begin
   update profiles set display_name = coalesce(p_display_name, display_name), is_active = coalesce(p_is_active, is_active)
    where id = p_user;
 end $$;
+
+-- ================================================================ integration keys (Vault)
+-- One ShipStation API key (V2) per workspace, stored in Vault under the name
+-- "shipstation:<workspace id>". Admins set, replace and remove it; only the
+-- service role can read it back, so the key never reaches a browser.
+create or replace function set_shipstation_key(p_workspace uuid, p_key text)
+returns void language plpgsql security definer set search_path = public as $$
+declare
+  v_key text := btrim(coalesce(p_key, ''));
+  v_name text := 'shipstation:' || p_workspace;
+  v_id uuid;
+begin
+  if not app.is_admin_of(p_workspace) then raise exception 'only owners and admins change integrations'; end if;
+  if length(v_key) < 8 then raise exception 'that key is too short'; end if;
+  perform 1 from workspaces where id = p_workspace for update;
+  if not found then raise exception 'workspace not found'; end if;
+  select id into v_id from vault.secrets where name = v_name;
+  if v_id is null then
+    perform vault.create_secret(v_key, v_name, 'ShipStation API key (V2)');
+  else
+    perform vault.update_secret(v_id, v_key);
+  end if;
+  update workspaces set shipstation_key_hint = right(v_key, 4), shipstation_key_set_at = now() where id = p_workspace;
+end $$;
+
+create or replace function clear_shipstation_key(p_workspace uuid)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not app.is_admin_of(p_workspace) then raise exception 'only owners and admins change integrations'; end if;
+  delete from vault.secrets where name = 'shipstation:' || p_workspace;
+  update workspaces set shipstation_key_hint = null, shipstation_key_set_at = null where id = p_workspace;
+end $$;
+
+-- Service role only (see the grants at the end of this file).
+create or replace function get_shipstation_key(p_workspace uuid)
+returns text language sql stable security definer set search_path = public as $$
+  select decrypted_secret from vault.decrypted_secrets where name = 'shipstation:' || p_workspace
+$$;
 
 -- A column REVOKE is a no-op while the table-level privilege stands. Correct
 -- pattern: revoke the table privilege, grant it back per column.
@@ -974,6 +1018,7 @@ select app.grant_columns_except('ticket_steps', 'update', array['ticket_id', 'st
 select app.grant_columns_except('ticket_messages', 'update', array['id', 'ticket_id', 'channel', 'kind', 'created_by', 'created_at']);
 select app.grant_columns_except('ticket_invoices', 'update', array['id', 'ticket_id', 'amount', 'created_at', 'created_by']);
 select app.grant_columns_except('profiles', 'update', array['id', 'email', 'is_active', 'created_at', 'updated_at']);
+select app.grant_columns_except('workspaces', 'update', array['id', 'created_at', 'updated_at', 'shipstation_key_hint', 'shipstation_key_set_at']);
 select app.grant_columns_except('sheet_rows', 'update', array['id', 'workspace_id', 'fingerprint', 'raw', 'acted_by', 'created_at']);
 revoke insert on tickets from authenticated;  -- create_ticket() is the only door
 
@@ -1016,6 +1061,12 @@ grant execute on function reopen(uuid) to authenticated;
 grant execute on function create_ticket(jsonb) to authenticated;
 grant execute on function my_real_grants() to authenticated;
 grant execute on function admin_update_profile(uuid, text, boolean) to authenticated;
+revoke all on function set_shipstation_key(uuid, text) from public, anon;
+revoke all on function clear_shipstation_key(uuid) from public, anon;
+grant execute on function set_shipstation_key(uuid, text) to authenticated;
+grant execute on function clear_shipstation_key(uuid) to authenticated;
+revoke all on function get_shipstation_key(uuid) from public, anon, authenticated;
+grant execute on function get_shipstation_key(uuid) to service_role;
 grant select on ticket_board to authenticated;
 revoke all on function customer_ticket_status(text, text) from public;
 revoke all on function customer_request_address_update(text, text, jsonb) from public;
