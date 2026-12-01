@@ -39,6 +39,8 @@ export type BenchRow = {
   shipped_by: string | null;
   received_at: string | null;
   slack_replies: number | null;
+  /** Customer email replies nobody on the team has opened yet. */
+  unread_replies: number;
   bench_photo_path: string | null;
   /** Checks with no result yet. Empty outside Repair & test. */
   tests_left: TestKind[];
@@ -122,6 +124,8 @@ export function progressLabel(t: BenchRow): string | null {
 }
 
 export function rowTag(t: BenchRow, now: Date): BenchTicket["tag"] {
+  // An unanswered customer comes first: it is the one tag that asks for a person.
+  if (t.unread_replies) return { text: t.unread_replies > 1 ? `Customer replied · ${t.unread_replies} emails` : "Customer replied", tone: "gold" };
   if (t.waiting_for_parts) return { text: `Waiting on parts · asked ${formatDate(t.parts_requested_at, now)}`, tone: "amber" };
   if (t.parked) return { text: `Cannot replicate${t.slack_replies ? ` · Slack ${t.slack_replies} repl${t.slack_replies === 1 ? "y" : "ies"}` : ""}`, tone: "coral" };
   if (t.awaiting_payment) return { text: [t.payment_amount != null ? `$${t.payment_amount.toFixed(0)}` : null, invoicePhrase(t, now)].filter(Boolean).join(" · "), tone: t.invoice_status === "expired" || t.invoice_status === "void" || t.invoice_status === "failed" ? "coral" : "gold" };

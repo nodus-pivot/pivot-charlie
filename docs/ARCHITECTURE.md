@@ -46,7 +46,10 @@ src/
   `ticket_steps`, never in columns on `tickets`. Parked, waiting for parts and awaiting payment
   are computed in the `ticket_board` view. Every Slack post and customer email is a
   `ticket_messages` row; customer emails render from `features/mail/templates.ts` and go out through
-  `features/mail/send.ts` only when `MAIL_ENABLED` is on (otherwise they stay `logged`).
+  `features/mail/send.ts` only when `MAIL_ENABLED` is on (otherwise they stay `logged`). A ticket's
+  emails are one thread: same subject, each a reply to the last, and the customer's answers are read
+  back from the mailbox by `features/mail/inbox.ts` into the same table (`kind = reply`). The thread
+  is read and written from `components/email-thread.tsx` in the dossier.
 - **Stripe invoices** are `ticket_invoices` rows written by `sendInvoice` through `lib/stripe.ts`; the
   ticket page's loader (`detail.ts`) asks Stripe about the open one at most every two minutes. No webhook.
 - **The sheet is written in exactly three places**: move a row to the month tab (create), move a

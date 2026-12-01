@@ -22,7 +22,7 @@ function fields(a: (Address & { phone?: string | null }) | null | undefined): Ad
 }
 
 /** Ops › Workspace: operating details, the two addresses that tickets use, and the brands. */
-export function WorkspaceSettings({ workspace, brands, isOwner, slack, mail, shipstation, myEmail }: { workspace: Workspace; brands: BrandSummary[]; isOwner: boolean; slack: { configured: boolean; channel: string | null }; mail: { configured: boolean; enabled: boolean; from: string | null }; shipstation: ShipStationProps; myEmail: string }) {
+export function WorkspaceSettings({ workspace, brands, isOwner, slack, mail, shipstation, myEmail }: { workspace: Workspace; brands: BrandSummary[]; isOwner: boolean; slack: { configured: boolean; channel: string | null }; mail: MailProps; shipstation: ShipStationProps; myEmail: string }) {
   const router = useRouter();
   const [name, setName] = useState(workspace.name);
   const [prefix, setPrefix] = useState(workspace.ticket_prefix);
@@ -174,7 +174,7 @@ function Brands({ workspaceId, brands, isOwner }: { workspaceId: string; brands:
   );
 }
 
-function Integrations({ workspaceId, slack, mail, shipstation, myEmail }: { workspaceId: string; slack: { configured: boolean; channel: string | null }; mail: { configured: boolean; enabled: boolean; from: string | null }; shipstation: ShipStationProps; myEmail: string }) {
+function Integrations({ workspaceId, slack, mail, shipstation, myEmail }: { workspaceId: string; slack: { configured: boolean; channel: string | null }; mail: MailProps; shipstation: ShipStationProps; myEmail: string }) {
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [mailResult, setMailResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [to, setTo] = useState(myEmail);
@@ -227,10 +227,21 @@ function Integrations({ workspaceId, slack, mail, shipstation, myEmail }: { work
         <Button size="sm" disabled={!mail.configured || mailPending || !to.trim()} onClick={testMail}>{mailPending ? "Sending…" : "Send a test email"}</Button>
       </div>
       {mailResult ? <p role={mailResult.ok ? "status" : "alert"} className={cn("text-[13px]", mailResult.ok ? "text-green" : "text-coral")}>{mailResult.text}</p> : null}
+      {mail.configured ? (
+        <p className={cn("text-[13px]", mail.inbox.error ? "text-coral" : "text-ink-3")}>
+          {!mail.inbox.reading
+            ? "Customer replies are not read (MAIL_INBOX is off); they only arrive in the mailbox."
+            : mail.inbox.error
+              ? `Customer replies could not be read from the mailbox: ${mail.inbox.error}`
+              : `Customer replies to ${mail.inbox.replyTo} show on their ticket. ${mail.inbox.checkedAt ? `Last checked ${mail.inbox.checkedAt}.` : "Not checked yet."}`}
+        </p>
+      ) : null}
       <ShipStationRow workspaceId={workspaceId} shipstation={shipstation} />
     </div>
   );
 }
+
+type MailProps = { configured: boolean; enabled: boolean; from: string | null; inbox: { reading: boolean; replyTo: string | null; checkedAt: string | null; error: string | null } };
 
 function carrierList(carriers: string[]): string {
   return carriers.length ? `Carriers on the account: ${carriers.join(", ")}.` : "No carriers are connected on the account yet.";

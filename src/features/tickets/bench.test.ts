@@ -39,6 +39,7 @@ function row(over: Partial<BenchRow> & { number: string; stage: BenchRow["stage"
     shipped_by: null,
     received_at: null,
     slack_replies: null,
+    unread_replies: 0,
     bench_photo_path: null,
     tests_left: [],
     ...rest,
@@ -101,6 +102,13 @@ describe("buildBench", () => {
     expect(by.NW260005).toEqual({ text: "$180 · invoice sent Oct 11", tone: "gold" });
     expect(by.NW260006).toBeNull();
     expect(by.NW260004).toEqual({ text: "Priority", tone: "coral" });
+  });
+
+  it("puts an unread customer reply ahead of every other tag", () => {
+    const replied = rows.map((r) => (r.number === "NW260003" ? { ...r, unread_replies: 1 } : r.number === "NW260004" ? { ...r, unread_replies: 2 } : r));
+    const by = Object.fromEntries(buildBench(replied, rane, { filter: "all", sort: "oldest", query: "", now }).groups.flatMap((g) => g.tickets).map((t) => [t.number, t.tag]));
+    expect(by.NW260003).toEqual({ text: "Customer replied", tone: "gold" });
+    expect(by.NW260004).toEqual({ text: "Customer replied · 2 emails", tone: "gold" });
   });
 
   it("filter counts match the chips", () => {

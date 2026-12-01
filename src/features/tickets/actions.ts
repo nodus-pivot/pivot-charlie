@@ -12,6 +12,7 @@ import { appUrl, mrkdwn, postSlack } from "@/lib/slack";
 import { invoiceMemo } from "@/features/tickets/invoice";
 import { createInvoice, fetchInvoice, findOrCreateCustomer, stripeConfigured, stripeError, voidStripeInvoice } from "@/lib/stripe";
 import { resendTicketEmail, sendTicketEmail, statusUrl } from "@/features/mail/send";
+import { syncInbox } from "@/features/mail/inbox";
 import type { EmailKind, TicketEmailData } from "@/features/mail/templates";
 
 export type ActionResult = { ok: true } | { ok: false; error: string };
@@ -245,11 +246,7 @@ export async function reopenTicket(ticketNumber: string): Promise<ActionResult> 
 
 /* ---------------------------------------------------------------- messages: Slack and email */
 
-/**
- * Customer emails are logged, never sent, until the sheet's addresses are
- * scrubbed and a mailer exists. One row per kind per ticket.
- */
-/** Everything the four customer emails can mention, read fresh from the ticket. */
+/** Everything the customer emails can mention, read fresh from the ticket. */
 async function emailData(t: Loaded, extra?: { url: string; amount: number; dueAt: string }): Promise<{ to: string; data: TicketEmailData } | null> {
   const [{ data: ticket }, { data: paymentStep }] = await Promise.all([
     t.supabase.from("tickets").select("customer_name, customer_email, watch, issue, ship_tracking, ship_carrier, needs_payment, payment_amount").eq("id", t.id).single(),
@@ -282,14 +279,18 @@ async function emailTicket(t: Loaded, kind: EmailKind, extra?: { url: string; am
   await sendTicketEmail(t.supabase, t.id, kind, e.to, e.data, t.userId, { oncePerTicket: kind !== "invoice" });
 }
 
-/** "Send again" on a failed (or logged) email row. Re-reads the ticket so the words are current; invoices keep their pay link. */
+/**
+ * "Send again" on a failed (or logged) email row. Re-reads the ticket so the words are current; invoices keep
+ * their pay link and a written message keeps its words. A written message can be re-sent by anyone who sees the ticket.
+ */
 export async function resendEmail(ticketNumber: string, messageId: string): Promise<ActionResult> {
   if (!z.uuid().safeParse(messageId).success) return { ok: false, error: "Reload and try again." };
   const t = await load(ticketNumber);
   if (!t.ok) return t;
-  if (!mayEdit(t)) return { ok: false, error: "Your role can't send emails." };
-  const { data: m } = await t.supabase.from("ticket_messages").select("id, kind, body, created_at").eq("id", messageId).eq("ticket_id", t.id).eq("channel", "email").maybeSingle();
-  if (!m) return { ok: false, error: "That email is gone." };
+  const { data: m } = await t.supabase.from("ticket_messages").select("id, kind, body, status, created_at").eq("id", messageId).eq("ticket_id", t.id).eq("channel", "email").maybeSingle();
+  if (!m || m.kind === "reply") return { ok: false, error: "That email is gone." };
+  if (m.status === "sent") return { ok: false, error: "That email already went out." };
+  if (m.kind !== "update" && !mayEdit(t)) return { ok: false, error: "Your role can't send emails." };
   const kind = m.kind as EmailKind;
   let extra: { url: string; amount: number; dueAt: string } | undefined;
   if (kind === "invoice") {
@@ -299,11 +300,44 @@ export async function resendEmail(ticketNumber: string, messageId: string): Prom
   }
   const e = await emailData(t, extra);
   if (!e) return { ok: false, error: "The customer needs an email address first." };
-  const r = await resendTicketEmail(t.supabase, m.id, kind, e.to, e.data);
+  const r = await resendTicketEmail(t.supabase, m.id, t.id, kind, e.to, kind === "update" ? { ...e.data, message: m.body, senderName: t.userName } : e.data);
   refresh(ticketNumber);
   if (r.status === "failed") return { ok: false, error: r.error ?? "Sending failed." };
   if (r.status === "logged") return { ok: false, error: "Sending is switched off (MAIL_ENABLED); the email was logged only." };
   return { ok: true };
+}
+
+const customerEmailInput = z.string().trim().min(1, "Write something first.").max(5000, "Keep it under 5000 characters.");
+
+/**
+ * Write to the customer from the ticket. Open to anyone who can see the
+ * ticket (watchmaker, brand rep, admins) at any step, closed included. It
+ * goes out in the same conversation as the ticket's other emails.
+ */
+export async function sendCustomerEmail(ticketNumber: string, body: string): Promise<ActionResult & { delivery?: "sent" | "logged" }> {
+  const parsed = customerEmailInput.safeParse(body);
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Check the message." };
+  const t = await load(ticketNumber);
+  if (!t.ok) return t;
+  const e = await emailData(t);
+  if (!e) return { ok: false, error: "The customer needs an email address first." };
+  const r = await sendTicketEmail(t.supabase, t.id, "update", e.to, { ...e.data, message: parsed.data, senderName: t.userName }, t.userId);
+  refresh(ticketNumber);
+  if (!r || r.status === "failed") return { ok: false, error: `It is saved on the ticket but did not send: ${r?.error ?? "unknown error"}. Use “Send again” on it.` };
+  return { ok: true, delivery: r.status };
+}
+
+/**
+ * Opening the ticket's email thread: look for new replies in the mailbox
+ * (at most every 15 seconds), then mark the ticket's replies as read.
+ */
+export async function openEmailThread(ticketNumber: string): Promise<ActionResult & { inbox?: "off" | "fresh" | "ok" | "error"; inboxError?: string }> {
+  const t = await load(ticketNumber);
+  if (!t.ok) return t;
+  const sync = await syncInbox(15_000);
+  await t.supabase.from("ticket_messages").update({ read_at: new Date().toISOString() }).eq("ticket_id", t.id).eq("channel", "email").eq("kind", "reply").is("read_at", null);
+  refresh(ticketNumber);
+  return { ok: true, inbox: sync.status, inboxError: sync.error };
 }
 
 export type SlackPostResult = ActionResult & { slack?: { ok: boolean; error?: string } };

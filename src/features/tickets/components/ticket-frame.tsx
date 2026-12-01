@@ -5,6 +5,8 @@ import { Chip } from "@/components/ui/chip";
 import type { CurrentUser } from "@/features/auth/queries";
 import { canActOn, isAdminOf, type Step } from "@/features/pipeline";
 import { EMAIL_KIND_LABELS, type EmailKind } from "@/features/mail/templates";
+import { parseSender, sameMailbox } from "@/features/mail/reply";
+import { inboxEnabled, mailEnabled } from "@/lib/mail";
 import { daysBetween, formatDate, formatTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { TicketDetail } from "../detail";
@@ -14,6 +16,8 @@ import { StepRail } from "./step-rail";
 import { ClosedSummary } from "./closed-view";
 import { AddressRequest } from "./address-request";
 import { ParkedBanner } from "./parked-banner";
+import { RepliedBanner } from "./replied-banner";
+import type { ThreadItem } from "./email-thread";
 import type { Address } from "@/lib/address";
 import { photoUrl } from "@/lib/photos";
 
@@ -69,6 +73,32 @@ export function TicketFrame({
   const editable = (t.stage === "check_in" && canActOn(user.grants, "check_in", t.workspace_id, t.brand_id)) || isAdminOf(user.grants, t.workspace_id);
   const bandPhoto = detail.photos.find((p) => p.kind === "bench")?.storage_path ?? detail.photos[0]?.storage_path ?? null;
 
+  // Automatic emails are re-sent by whoever owns the step (or an admin); a written message by anyone who sees the ticket.
+  const canResendAuto = editable || canActOn(user.grants, t.stage as Step, t.workspace_id, t.brand_id);
+  const firstName = (name: string | null | undefined) => name?.trim().split(/\s+/)[0] ?? "";
+  const thread: ThreadItem[] = detail.messages
+    .filter((m) => m.channel === "email")
+    .map((m) => {
+      const kind = m.kind === "reply" ? "reply" : m.kind === "update" ? "update" : "auto";
+      const sender = parseSender(m.sender);
+      return {
+        id: m.id,
+        kind,
+        label: EMAIL_KIND_LABELS[m.kind as EmailKind] ?? m.kind,
+        who: kind === "reply" ? firstName(sender.name) || firstName(t.customer_name) : firstName(m.created_by ? detail.people[m.created_by] : null) || "The team",
+        otherAddress: kind === "reply" && sender.address && !sameMailbox(sender.address, t.customer_email) ? sender.address : null,
+        day: formatDate(m.created_at),
+        time: formatTime(m.created_at),
+        status: m.status,
+        error: m.error,
+        body: m.body,
+        gmailUrl: m.status === "sent" && m.external_id ? `https://mail.google.com/mail/u/0/#search/rfc822msgid:${encodeURIComponent(m.external_id.replace(/^<|>$/g, ""))}` : null,
+        unread: kind === "reply" && !m.read_at,
+        canResend: kind !== "reply" && m.status !== "sent" && (kind === "update" || canResendAuto),
+      };
+    });
+  const unreadReplies = thread.filter((i) => i.unread).length;
+
   const dossier: DossierData = {
     number: t.number,
     customer_name: t.customer_name,
@@ -85,20 +115,7 @@ export function TicketFrame({
     comments: detail.events
       .filter((e) => e.type === "comment" && e.body)
       .map((e) => ({ id: e.id, actor: e.actor_name ?? "Someone", date: formatDate(e.created_at), body: e.body! })),
-    emails: detail.messages
-      .filter((m) => m.channel === "email")
-      .map((m) => ({
-        id: m.id,
-        label: EMAIL_KIND_LABELS[m.kind as EmailKind] ?? m.kind,
-        date: `${formatDate(m.created_at)} · ${formatTime(m.created_at)}`,
-        status: m.status,
-        error: m.error,
-        to: m.recipient ?? "",
-        subject: m.subject ?? "",
-        body: m.body,
-        gmailUrl: m.status === "sent" && m.external_id ? `https://mail.google.com/mail/u/0/#search/rfc822msgid:${encodeURIComponent(m.external_id.replace(/^<|>$/g, ""))}` : null,
-      })),
-    canResend: editable || canActOn(user.grants, t.stage as Step, t.workspace_id, t.brand_id),
+    thread: { customer: t.customer_name, email: t.customer_email, items: thread, sending: mailEnabled(), replies: inboxEnabled() },
   };
 
   return (
@@ -116,6 +133,7 @@ export function TicketFrame({
         }
       />
       {parked ? <ParkedBanner parked={parked} /> : null}
+      {unreadReplies ? <RepliedBanner customer={firstName(t.customer_name) || "The customer"} count={unreadReplies} /> : null}
       {moveFailed || (detail.sheetRow && !detail.sheetRow.moved_at) ? (
         <p className="flex items-center gap-3 border-b border-amber/40 bg-amber/10 px-4 py-2 text-[13px] text-amber sm:px-8 lg:px-12">
           The ticket is here, but its row did not move in the Google Sheet.{" "}

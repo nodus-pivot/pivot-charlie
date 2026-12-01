@@ -6,6 +6,11 @@ import nodemailer from "nodemailer";
  * password in MAIL_APP_PASSWORD. Works for a personal Gmail today and a
  * Workspace mailbox later with the same two values. Never throws: callers
  * record sent or failed on the ticket_messages row and carry on.
+ *
+ * Replies: ticket emails carry Reply-To <mailbox>+pivot@…, so a customer's
+ * answer lands in the same mailbox under an address nothing else uses, and
+ * lib/mail-inbox.ts reads only mail sent to that address. MAIL_INBOX=off
+ * switches the reading (and the Reply-To) off.
  */
 
 export type MailResult = { ok: true; id: string | null } | { ok: false; error: string };
@@ -22,12 +27,27 @@ export function mailEnabled(): boolean {
   return mailConfig().enabled;
 }
 
+/** Where a customer's reply goes: the sending mailbox plus "+pivot". Null until a mailbox is set. */
+export function replyAddress(): string | null {
+  const from = process.env.MAIL_FROM?.trim().toLowerCase();
+  const at = from?.lastIndexOf("@") ?? -1;
+  if (!from || at < 1) return null;
+  return `${from.slice(0, at).split("+")[0]}+pivot${from.slice(at)}`;
+}
+
+/** Replies are read from the mailbox whenever it is configured, unless MAIL_INBOX says off. */
+export function inboxEnabled(): boolean {
+  return mailConfig().configured && !/^(0|false|no|off)$/i.test(process.env.MAIL_INBOX?.trim() ?? "");
+}
+
 export async function sendMail(msg: {
   to: string;
   subject: string;
   text: string;
   html?: string;
   replyTo?: string;
+  /** Message-IDs of the conversation so far; the last one is what this email answers. */
+  thread?: string[];
   attachments?: { filename: string; content: Buffer; cid: string }[];
 }): Promise<MailResult> {
   const from = process.env.MAIL_FROM?.trim();
@@ -42,6 +62,8 @@ export async function sendMail(msg: {
       text: msg.text,
       html: msg.html,
       replyTo: msg.replyTo,
+      inReplyTo: msg.thread?.at(-1),
+      references: msg.thread?.length ? msg.thread : undefined,
       attachments: msg.attachments,
     });
     return { ok: true, id: info.messageId ?? null };

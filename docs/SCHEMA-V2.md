@@ -83,3 +83,24 @@ carries the same end state for a fresh reset.
   ticket. It sets the repair row's `answer` to "all three passed", and the "Testing passed" email goes
   out only then. `send_back()` keeps the results. `skip_to_ship()` skips Supply and Repair & test.
 - `ticket_board` gains `tests_failed`; `tests_passed` + `tests_failed` is how far the checks are.
+
+## Nov 30, 2026 · One email thread per ticket, with replies
+
+- Every email on a ticket goes out under one subject (`Your Nodus repair · <watch> · Ticket <number>`,
+  `threadSubject` in `features/mail/templates.ts`) as a reply to the emails before it (`In-Reply-To` /
+  `References` from the stored Message-IDs in `ticket_messages.external_id`), so the customer's mail app
+  shows one conversation. What each email says moved from the subject to its headline and preview line.
+  Emails sent before this keep their old subjects; a ticket threads from its next email on.
+- `message_kind` gains `update` (written by someone on the team from the ticket page; `body` holds the
+  words typed) and `reply` (from the customer). `ticket_messages` gains `sender` and `read_at` for replies,
+  and a partial unique index on `external_id` for emails so a reply is stored once.
+- Replies: ticket emails carry `Reply-To: <mailbox>+pivot@…`. `lib/mail-inbox.ts` reads the sending
+  mailbox over IMAP (same app password), asking only for mail to that address newer than the last one
+  seen, read-only. `features/mail/inbox.ts` matches each to a ticket (the email it answers, else the
+  ticket number in its subject), strips the quoted history and stores it. `mail_sync` (service role only)
+  remembers where it stopped. It runs behind the bench and ticket pages at most every two minutes, and
+  when someone opens a ticket's emails. `MAIL_INBOX=off` turns the reading and the Reply-To off.
+- `ticket_board.unread_replies` counts replies nobody has opened; the bench tags the row "Customer replied"
+  and the ticket page shows a strip. Opening the thread marks them read.
+- Anyone who can see a ticket can write to its customer (`sendCustomerEmail`), at any step. The only
+  emails Pivot sends by itself are still the four step emails; "Testing passed" needs all three checks passed.

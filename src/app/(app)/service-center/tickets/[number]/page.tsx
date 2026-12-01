@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
+import { after } from "next/server";
+import { syncInbox } from "@/features/mail/inbox";
 import { getCurrentUser } from "@/features/auth/queries";
 import { SIGN_IN_PATH } from "@/features/auth/redirect";
 import { STEPS, canActOn, isAdminOf, type Step } from "@/features/pipeline";
@@ -41,6 +43,8 @@ export default async function TicketPage({ params, searchParams }: PageProps<"/s
   if (!user) redirect(SIGN_IN_PATH);
   const [detail, totals] = await Promise.all([getTicketDetail(number), ws.current ? countTickets(ws.current.id) : Promise.resolve(null)]);
   if (!detail) notFound();
+  // Look for customer replies once the page is out (at most every two minutes); they show on the next load, or at once when the thread is opened.
+  after(() => syncInbox());
   const t = detail.ticket;
   const canAct = canActOn(user.grants, t.stage, t.workspace_id, t.brand_id);
   // The step form keeps optimistic local state; remount it whenever the server data it started from changes.

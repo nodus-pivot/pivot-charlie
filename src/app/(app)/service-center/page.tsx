@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
+import { after } from "next/server";
+import { syncInbox } from "@/features/mail/inbox";
 import { PageBand } from "@/components/layout/page-band";
 import { ServiceCenterTabs } from "@/components/layout/service-center-tabs";
 import { ButtonLink } from "@/components/ui/button";
@@ -31,6 +33,9 @@ export default async function ServiceCenterPage({ searchParams }: PageProps<"/se
       </>
     );
   }
+
+  // Customer replies come in behind the page (at most every two minutes) and tag their rows on the next load.
+  after(() => syncInbox());
 
   const view = one(sp.view) === "closed" ? "closed" : "open";
   const filter = (FILTERS.find((f) => f === one(sp.filter)) ?? "all") as BenchFilter;

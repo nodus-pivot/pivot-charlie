@@ -1,5 +1,9 @@
 /**
- * The four customer emails, rendered from a ticket snapshot. Pure: no
+ * The customer emails, rendered from a ticket snapshot: the four automatic
+ * ones (received, tested, invoice, shipped) and `update`, a message someone
+ * on the team wrote. Every email on a ticket carries the same subject, so
+ * mail apps keep them in one conversation; what each one says is in its
+ * headline. Pure: no
  * database, no network, so vitest can check the words. The HTML follows
  * the Nodus Service Center emails from Oct 2026: dark header with the
  * logo, ticket bar, white body with a 22px headline and a short rule,
@@ -8,7 +12,7 @@
  * Images are referenced by cid and attached by the sender (see send.ts).
  */
 
-export type EmailKind = "received" | "tested" | "invoice" | "shipped";
+export type EmailKind = "received" | "tested" | "invoice" | "shipped" | "update";
 
 export type TicketEmailData = {
   number: string;
@@ -25,6 +29,9 @@ export type TicketEmailData = {
   tracking?: string | null;
   /** On a paid repair the testing email says a payment request follows. */
   needsPayment?: boolean;
+  /** `update` only: the words the team member wrote, and who signs them. */
+  message?: string | null;
+  senderName?: string | null;
   /** Pivot's public Check a repair page. */
   statusUrl: string;
 };
@@ -52,7 +59,19 @@ export const EMAIL_KIND_LABELS: Record<EmailKind, string> = {
   tested: "Testing passed",
   invoice: "Payment request",
   shipped: "Shipped",
+  update: "Message",
 };
+
+/** One subject per ticket: mail apps only keep emails together when the subject matches. */
+export function threadSubject(d: { watch: string; number: string }): string {
+  return `${THREAD_SUBJECT_START}${d.watch} · Ticket ${d.number}`;
+}
+const THREAD_SUBJECT_START = `Your ${BRAND.name} repair · `;
+
+/** Was this email sent under the ticket's shared subject (rather than one of the older per-email subjects)? */
+export function isThreadSubject(subject: string | null | undefined): boolean {
+  return !!subject?.startsWith(THREAD_SUBJECT_START);
+}
 
 export function firstName(full: string): string {
   return full.trim().split(/\s+/)[0] || "there";
@@ -75,7 +94,7 @@ export function renderTicketEmail(kind: EmailKind, d: TicketEmailData): Rendered
   switch (kind) {
     case "received":
       return build({
-        subject: `Your ${d.watch} has arrived and is in diagnostics — Ticket ${d.number}`,
+        subject: threadSubject(d),
         number: d.number,
         headline: `Your ${d.watch} has arrived and is now in diagnostics.`,
         greeting: `Hi ${first},`,
@@ -91,7 +110,7 @@ export function renderTicketEmail(kind: EmailKind, d: TicketEmailData): Rendered
       });
     case "tested":
       return build({
-        subject: `Testing passed — your ${d.watch} will be sent home soon — Ticket ${d.number}`,
+        subject: threadSubject(d),
         number: d.number,
         headline: `Testing passed — your ${d.watch} will be sent home soon.`,
         greeting: `Hi ${first},`,
@@ -103,7 +122,7 @@ export function renderTicketEmail(kind: EmailKind, d: TicketEmailData): Rendered
       });
     case "invoice":
       return build({
-        subject: `Payment request for your ${d.watch} repair — Ticket ${d.number}`,
+        subject: threadSubject(d),
         number: d.number,
         headline: `Payment needed for your ${d.watch}`,
         greeting: `Hi ${first},`,
@@ -117,7 +136,7 @@ export function renderTicketEmail(kind: EmailKind, d: TicketEmailData): Rendered
       const track = trackingUrl(d.carrier, d.tracking);
       const number = (d.tracking ?? "").trim();
       return build({
-        subject: `Your ${d.watch} has shipped — Ticket ${d.number}`,
+        subject: threadSubject(d),
         number: d.number,
         headline: `Your ${d.watch} has shipped.`,
         greeting: `Hi ${first},`,
@@ -125,6 +144,21 @@ export function renderTicketEmail(kind: EmailKind, d: TicketEmailData): Rendered
         box: number ? { label: [d.carrier?.trim(), "Tracking number"].filter(Boolean).join(" · "), text: number, mono: true } : null,
         button: track ? { label: "Track your package", url: track } : null,
         close: "Thank you for trusting us with your watch. If you have any questions about your repair or shipment, just reply to this email.",
+        statusUrl: d.statusUrl,
+      });
+    }
+    case "update": {
+      const message = (d.message ?? "").replace(/\r\n?/g, "\n").trim();
+      const signer = firstName(d.senderName ?? "");
+      return build({
+        subject: threadSubject(d),
+        number: d.number,
+        headline: `A message about your ${d.watch}`,
+        // People often open with their own "Hi Dana,": do not greet twice.
+        greeting: /^(hi|hello|hey|dear|good (morning|afternoon|evening))\b/i.test(message) ? null : `Hi ${first},`,
+        message,
+        close: "If you have any questions, just reply to this email.",
+        signature: d.senderName?.trim() && signer !== "there" && signer !== BRAND.name ? `${signer}, ${BRAND.team}` : BRAND.team,
         statusUrl: d.statusUrl,
       });
     }
@@ -142,8 +176,12 @@ type Spec = {
   subject: string;
   number: string;
   headline: string;
-  greeting: string;
-  lead: Inline[];
+  greeting: string | null;
+  /** The opening paragraph of an automatic email… */
+  lead?: Inline[];
+  /** …or the words a person wrote, line breaks kept. */
+  message?: string;
+  signature?: string;
   box?: { label: string; text: string; mono?: boolean } | null;
   steps?: string[];
   button?: { label: string; url: string } | null;
@@ -154,8 +192,9 @@ type Spec = {
 const FONT = "'Aktiv Grotesk',Helvetica,Arial,sans-serif";
 
 function build(s: Spec): RenderedEmail {
-  const leadHtml = s.lead.map((p) => (typeof p === "string" ? esc(p) : `<strong>${esc(p.b)}</strong>`)).join("");
-  const leadText = s.lead.map((p) => (typeof p === "string" ? p : p.b)).join("");
+  const leadHtml = s.message != null ? esc(s.message) : (s.lead ?? []).map((p) => (typeof p === "string" ? esc(p) : `<strong>${esc(p.b)}</strong>`)).join("");
+  const leadText = s.message ?? (s.lead ?? []).map((p) => (typeof p === "string" ? p : p.b)).join("");
+  const signature = s.signature ?? BRAND.team;
 
   const boxHtml = s.box
     ? `<table width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 24px"><tbody><tr><td style="background:#f8f8f6;border-left:3px solid #1a1a1a;padding:14px 18px"><div style="font-size:10px;letter-spacing:0.12em;text-transform:uppercase;color:#888;margin-bottom:6px">${esc(s.box.label)}</div><div style="font-size:${s.box.mono ? "15px;font-family:'SF Mono',Menlo,Consolas,monospace;letter-spacing:0.04em" : "13px"};color:#333;line-height:1.6;white-space:pre-line">${esc(s.box.text)}</div></td></tr></tbody></table>`
@@ -174,7 +213,9 @@ function build(s: Spec): RenderedEmail {
     ? `<table cellpadding="0" cellspacing="0" style="margin:0 0 28px"><tbody><tr><td style="background:#1a1a1a;padding:14px 32px"><a href="${attr(s.button.url)}" style="font-family:${FONT};font-size:12px;letter-spacing:0.14em;text-transform:uppercase;color:#ffffff;text-decoration:none;font-weight:500" target="_blank">${esc(s.button.label)}</a></td></tr></tbody></table>`
     : "";
 
+  // The shared subject says which repair; this hidden line makes the inbox preview say what happened.
   const html = `<div style="margin:0;padding:0;background:#f4f4f0;font-family:${FONT}">
+  <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent">${esc(s.headline)}</div>
   <table width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f0;padding:40px 0"><tbody><tr><td align="center">
     <table width="580" cellpadding="0" cellspacing="0" style="max-width:580px;width:100%"><tbody>
       <tr><td style="background:#1a1a1a;padding:32px 40px 24px;text-align:center">
@@ -188,11 +229,11 @@ function build(s: Spec): RenderedEmail {
       <tr><td style="background:#ffffff;padding:40px 40px 32px;font-family:${FONT}">
         <p style="font-family:${FONT};font-size:22px;color:#1a1a1a;margin:0 0 6px;letter-spacing:0.02em">${esc(s.headline)}</p>
         <div style="width:40px;height:2px;background:#1a1a1a;margin:0 0 28px"></div>
-        <p style="font-size:14px;color:#333;margin:0 0 20px">${esc(s.greeting)}</p>
-        <p style="font-size:14px;color:#333;line-height:1.75;margin:0 0 24px">${leadHtml}</p>
+        ${s.greeting ? `<p style="font-size:14px;color:#333;margin:0 0 20px">${esc(s.greeting)}</p>` : ""}
+        <p style="font-size:14px;color:#333;line-height:1.75;margin:0 0 24px${s.message != null ? ";white-space:pre-line" : ""}">${leadHtml}</p>
         ${boxHtml}${stepsHtml}${buttonHtml}
         <p style="font-size:13px;color:#666;line-height:1.7;margin:0 0 28px">${esc(s.close)}</p>
-        <p style="font-size:14px;color:#1a1a1a;margin:0">— ${esc(BRAND.team)}</p>
+        <p style="font-size:14px;color:#1a1a1a;margin:0">— ${esc(signature)}</p>
       </td></tr>
       <tr><td style="background:#ffffff;padding:0 40px 32px;text-align:center">
         <table cellpadding="0" cellspacing="0" style="margin:0 auto"><tbody><tr><td style="background:#1a1a1a;padding:14px 32px">
@@ -215,7 +256,7 @@ function build(s: Spec): RenderedEmail {
     "",
     s.headline,
     "",
-    s.greeting,
+    s.greeting ?? "",
     "",
     leadText,
     s.box ? `\n${s.box.label}\n${s.box.text}` : "",
@@ -224,7 +265,7 @@ function build(s: Spec): RenderedEmail {
     "",
     s.close,
     "",
-    `— ${BRAND.team}`,
+    `— ${signature}`,
     `Check your service status: ${s.statusUrl}`,
     BRAND.siteLabel,
   ]

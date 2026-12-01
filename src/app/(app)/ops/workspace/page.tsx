@@ -9,7 +9,8 @@ import { WorkspaceSettings } from "@/features/workspaces/components/workspace-se
 import { getShipStationStatus, getWorkspaceContext, listWorkspaceBrands } from "@/features/workspaces/queries";
 import { slackConfig } from "@/lib/slack";
 import { mailConfig } from "@/lib/mail";
-import { formatDate } from "@/lib/format";
+import { inboxStatus } from "@/features/mail/inbox";
+import { formatDate, formatDateTime } from "@/lib/format";
 
 export const metadata: Metadata = { title: "Workspace" };
 
@@ -17,12 +18,12 @@ export default async function WorkspacePage() {
   const [user, ws] = await Promise.all([getCurrentUser(), getWorkspaceContext()]);
   if (!user) redirect(SIGN_IN_PATH);
   if (!ws.current || !canOpenOpsPage(user.grants, "workspace", ws.current.id)) redirect("/service-center");
-  const [brands, shipstation] = await Promise.all([listWorkspaceBrands(ws.current.id), getShipStationStatus(ws.current.id)]);
+  const [brands, shipstation, inbox] = await Promise.all([listWorkspaceBrands(ws.current.id), getShipStationStatus(ws.current.id), inboxStatus()]);
   const first = user.profile.display_name.split(/\s+/)[0] ?? "";
   return (
     <>
       <PageBand eyebrow={`${ws.current.name} · ${first}`} title="Workspace" />
-      <WorkspaceSettings key={ws.current.id} workspace={ws.current} brands={brands} isOwner={isOwner(user.realGrants)} slack={slackConfig()} mail={mailConfig()} shipstation={{ configured: shipstation.configured, hint: shipstation.hint, setOn: shipstation.setAt ? formatDate(shipstation.setAt) : null }} myEmail={user.email} />
+      <WorkspaceSettings key={ws.current.id} workspace={ws.current} brands={brands} isOwner={isOwner(user.realGrants)} slack={slackConfig()} mail={{ ...mailConfig(), inbox: { ...inbox, checkedAt: inbox.checkedAt ? formatDateTime(inbox.checkedAt) : null } }} shipstation={{ configured: shipstation.configured, hint: shipstation.hint, setOn: shipstation.setAt ? formatDate(shipstation.setAt) : null }} myEmail={user.email} />
     </>
   );
 }

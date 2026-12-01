@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState, useTransition, type ReactNode } from "react";
-import { ArrowCounterClockwise, ArrowSquareOut, Microphone } from "@phosphor-icons/react";
+import { Microphone } from "@phosphor-icons/react";
 import { Eyebrow } from "@/components/ui/eyebrow";
 import { SoonIcon } from "@/components/ui/soon";
 import { Segmented } from "@/components/ui/segmented";
@@ -10,7 +10,8 @@ import { CountrySelect } from "@/components/ui/country-select";
 import { addressInline, type Address } from "@/lib/address";
 import { formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { addComment, resendEmail, updateTicketDetails, type DetailsInput } from "../actions";
+import { addComment, updateTicketDetails, type DetailsInput } from "../actions";
+import { EmailThread, type EmailThreadData } from "./email-thread";
 import { PhotoStrip } from "./photo-strip";
 
 export type DossierData = {
@@ -27,9 +28,8 @@ export type DossierData = {
   bench_note: string | null;
   photos: { id: string; path: string; kind: "customer" | "bench" }[];
   comments: { id: string; actor: string; date: string; body: string }[];
-  /** Customer emails on this ticket, oldest first. */
-  emails: { id: string; label: string; date: string; status: "logged" | "sent" | "failed"; error: string | null; to: string; subject: string; body: string; gmailUrl: string | null }[];
-  canResend: boolean;
+  /** Every email to and from the customer on this ticket, oldest first. */
+  thread: EmailThreadData;
 };
 
 type Fields = DetailsInput;
@@ -106,6 +106,9 @@ export function Dossier({ data, editable, canComment }: { data: DossierData; edi
         <Row label="Email">
           {editable ? <Text value={fields.customerEmail ?? ""} onChange={(v) => patch({ customerEmail: v })} onBlur={() => save()} placeholder="Missing" type="email" /> : <Value muted={!data.customer_email}>{data.customer_email ?? "Missing"}</Value>}
         </Row>
+        <Row label="Customer emails">
+          <EmailThread number={data.number} data={data.thread} />
+        </Row>
         {editable || data.customer_phone ? (
           <Row label="Phone">
             {editable ? <Text value={fields.customerPhone ?? ""} onChange={(v) => patch({ customerPhone: v })} onBlur={() => save()} placeholder="Optional" /> : <Value>{data.customer_phone}</Value>}
@@ -156,16 +159,6 @@ export function Dossier({ data, editable, canComment }: { data: DossierData; edi
           </Row>
         ) : null}
 
-        {data.emails.length ? (
-          <Row label="Emails to the customer">
-            <ul className="flex flex-col gap-1.5">
-              {data.emails.map((e) => (
-                <EmailLine key={e.id} number={data.number} email={e} canResend={data.canResend} />
-              ))}
-            </ul>
-          </Row>
-        ) : null}
-
         <div className="flex flex-1 flex-col gap-3 border-t border-rule pt-3.5">
           <span className="text-[11px] uppercase tracking-label text-ink-3">Comments · <span className="normal-case tracking-normal">internal</span></span>
           {data.comments.length === 0 ? <p className="text-xs text-ink-3">No comments yet.</p> : null}
@@ -179,54 +172,6 @@ export function Dossier({ data, editable, canComment }: { data: DossierData; edi
         </div>
       </div>
     </aside>
-  );
-}
-
-/** One email on the ticket. Click the line to read it: to, when, subject, the text as sent, and Open in Gmail for the real thing. */
-function EmailLine({ number, email, canResend }: { number: string; email: DossierData["emails"][number]; canResend: boolean }) {
-  const router = useRouter();
-  const [open, setOpen] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [pending, start] = useTransition();
-  const tone = email.status === "sent" ? "text-green" : email.status === "failed" ? "text-coral" : "text-ink-3";
-  const word = email.status === "sent" ? "sent" : email.status === "failed" ? "failed" : "logged";
-  return (
-    <li className="flex flex-col gap-1 text-sm">
-      <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex flex-wrap items-baseline gap-x-2 text-left">
-        <span className="text-ink-2 underline-offset-2 hover:underline">{email.label}</span>
-        <span className="text-xs text-ink-3">{email.date.split(" · ")[0]}</span>
-        <span className={cn("text-xs", tone)}>{word}</span>
-      </button>
-      {open ? (
-        <div className="flex flex-col gap-2 rounded-xs border border-rule bg-panel px-3 py-2.5 text-xs">
-          <div className="flex flex-col gap-0.5 text-ink-3">
-            <span><span className="text-ink-2">To</span> {email.to}</span>
-            <span><span className="text-ink-2">{email.status === "sent" ? "Sent" : "Written"}</span> {email.date}</span>
-            <span><span className="text-ink-2">Subject</span> {email.subject}</span>
-          </div>
-          <pre className="max-h-64 overflow-auto whitespace-pre-wrap font-sans text-[12px] leading-relaxed text-ink-2 [overflow-wrap:anywhere]">{email.body}</pre>
-          {email.status === "failed" && email.error ? <span className="text-coral">{email.error}</span> : null}
-          <span className="flex flex-wrap items-center gap-3">
-            {email.gmailUrl ? (
-              <a href={email.gmailUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-ink-2 transition-colors hover:text-ink">
-                <ArrowSquareOut size={12} aria-hidden /> Open in Gmail
-              </a>
-            ) : null}
-            {canResend && email.status !== "sent" ? (
-              <button
-                type="button"
-                disabled={pending}
-                onClick={() => { setError(null); start(async () => { const r = await resendEmail(number, email.id); if (!r.ok) setError(r.error); else router.refresh(); }); }}
-                className="inline-flex items-center gap-1 text-ink-2 transition-colors hover:text-ink disabled:opacity-60"
-              >
-                <ArrowCounterClockwise size={12} aria-hidden /> {pending ? "Sending…" : "Send again"}
-              </button>
-            ) : null}
-          </span>
-          {error ? <span role="alert" className="text-coral">{error}</span> : null}
-        </div>
-      ) : null}
-    </li>
   );
 }
 

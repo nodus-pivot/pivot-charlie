@@ -30,6 +30,8 @@ export type TicketDetail = {
   tests: TestRow[];
   photos: PhotoRow[];
   events: EventRow[];
+  /** Display names of everyone who acted on, finished a step of, or wrote a message on the ticket, by profile id. */
+  people: Record<string, string>;
   sheetRow: { moved_to_tab: string | null; moved_at: string | null } | null;
 };
 
@@ -85,6 +87,7 @@ export const getTicketDetail = cache(async (number: string): Promise<TicketDetai
     tests: tests.data ?? [],
     photos: photos.data ?? [],
     events: (events.data ?? []).map((e) => ({ ...e, actor_name: e.actor_id ? (nameOf.get(e.actor_id) ?? null) : null })),
+    people: Object.fromEntries(nameOf),
     sheetRow: sheetRow.data ?? null,
   };
 });
