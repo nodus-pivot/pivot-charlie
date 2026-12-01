@@ -33,7 +33,7 @@ export function summaryInput(detail: TicketDetail): SummaryInput {
     ship_tracking: t.ship_tracking,
     steps: detail.steps,
     tests: detail.tests,
-    test_attempt: t.test_attempt,
+    test_notes: t.test_notes,
     messages: detail.messages.map((m) => ({ channel: m.channel, kind: m.kind, created_at: m.created_at, reply_count: m.reply_count, status: m.status })),
   };
 }

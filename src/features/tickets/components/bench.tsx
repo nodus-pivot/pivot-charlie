@@ -140,7 +140,10 @@ function Row({ t, closed }: { t: BenchTicket; closed: boolean }) {
           {formatDate(t.closed_at)}{t.shipped_by ? ` · ${t.shipped_by.split(/\s+/)[0]}` : ""}
         </span>
       ) : (
-        <span className="hidden text-xs uppercase tracking-label text-ink-2 lg:block">{`${STAGE_LABELS[t.stage]}${t.progress ? ` · ${t.progress}` : ""}`}</span>
+        <span className="hidden flex-col gap-0.5 text-xs uppercase tracking-label text-ink-2 lg:flex">
+          {STAGE_LABELS[t.stage]}
+          {t.progress ? <span className="text-[11px] text-ink-3">{t.progress}</span> : null}
+        </span>
       )}
       {closed ? null : (
         <span className={cn("hidden items-center gap-2 font-mono text-xs lg:inline-flex", t.attention ? "text-amber" : "text-ink-2")}>

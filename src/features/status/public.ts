@@ -32,8 +32,7 @@ const LABELS: Record<Stage, string> = {
   check_in: "Request received",
   inspect: "Watch received, diagnosis underway",
   supply: "Getting parts ready for your repair",
-  repair: "Repair in progress",
-  test: "Testing the repair",
+  repair: "Repair and testing",
   payment: "Awaiting payment",
   ship: "On its way back to you",
   closed: "Complete",
@@ -69,9 +68,7 @@ export function rightNowNote(s: PublicStatus): string {
     case "supply":
       return "Parts are on their way to the bench. We'll update the estimate as they arrive.";
     case "repair":
-      return "On the bench now.";
-    case "test":
-      return "Timing, water resistance and a final look before it ships.";
+      return "On the bench now. After the repair it gets timing, water resistance and a final look before it ships.";
     case "payment":
       return "The repair is done. It ships as soon as the invoice is settled.";
     case "ship":

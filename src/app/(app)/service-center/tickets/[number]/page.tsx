@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import { getCurrentUser } from "@/features/auth/queries";
 import { SIGN_IN_PATH } from "@/features/auth/redirect";
-import { STEPS, canActOn, isAdminOf, type Step, type TestKind } from "@/features/pipeline";
+import { STEPS, canActOn, isAdminOf, type Step } from "@/features/pipeline";
 import type { Address } from "@/lib/address";
 import { getTicketDetail, messageAuthors } from "@/features/tickets/detail";
 import { countTickets } from "@/features/tickets/queries";
@@ -44,7 +44,8 @@ export default async function TicketPage({ params, searchParams }: PageProps<"/s
   const t = detail.ticket;
   const canAct = canActOn(user.grants, t.stage, t.workspace_id, t.brand_id);
   // The step form keeps optimistic local state; remount it whenever the server data it started from changes.
-  const revision = [t.stage, t.updated_at, ...detail.steps.map((s) => `${s.answer}${s.done_at}`), detail.tests.map((x) => `${x.attempt}${x.kind}${x.result}`).join(","), detail.messages.length, detail.events.length, detail.invoices.map((i) => `${i.id}${i.status}`).join(",")].join("|");
+  // Free text saved on blur (step notes, test notes) is left out, or saving one box would reset the next one mid-typing.
+  const revision = [JSON.stringify({ ...t, test_notes: null, updated_at: null }), ...detail.steps.map((s) => `${s.answer}${s.done_at}`), detail.tests.map((x) => `${x.kind}${x.result}`).join(","), detail.messages.length, detail.events.length, detail.invoices.map((i) => `${i.id}${i.status}`).join(",")].join("|");
 
   let step: React.ReactNode = null;
   if (t.stage !== "closed") {
@@ -81,11 +82,7 @@ export default async function TicketPage({ params, searchParams }: PageProps<"/s
         inspectNotes={stepOf(detail, "inspect")?.notes ?? null}
         repairNotes={stepOf(detail, "repair")?.notes ?? null}
         payment={{ amount: t.payment_amount, invoice: invoice ? { status: invoice.status, url: invoice.hosted_url, sentAt: invoice.created_at, dueAt: invoice.due_at, paidAt: invoice.paid_at, voidedAt: invoice.voided_at, error: invoice.error, dueText: invoice.due_at ? dueText(invoice.due_at) : "" } : null }}
-        tests={{
-          attempt: t.test_attempt,
-          passed: detail.tests.filter((x) => x.attempt === t.test_attempt && x.result === "pass").map((x) => x.kind as TestKind),
-          previousFails: detail.tests.filter((x) => x.attempt < t.test_attempt && x.result === "fail").map((x) => ({ attempt: x.attempt, kind: x.kind as TestKind, note: x.note })),
-        }}
+        tests={{ results: Object.fromEntries(detail.tests.map((x) => [x.kind, x.result])), notes: t.test_notes ?? "" }}
         ship={{ carrier: t.ship_carrier ?? "", tracking: t.ship_tracking ?? "", label: liveLabel && labelState ? { id: liveLabel.id, state: labelState, generatedAt: `${formatDate(liveLabel.created_at)} · ${formatTime(liveLabel.created_at)}`, carrier: liveLabel.carrier_name, service: liveLabel.service_name, tracking: liveLabel.tracking, cost: liveLabel.cost, quoted: liveLabel.quoted_amount, hasPdf: !!liveLabel.pdf_path, note: liveLabel.error } : null, voidedLabels, labelsReady, shipTo, everett: t.return_to_everett, email: t.customer_email, shippedEmailAt: shippedEmail ? `${formatDate(shippedEmail.created_at)} · ${formatTime(shippedEmail.created_at)}` : null }}
         customer={t.customer_name}
         watch={t.watch}

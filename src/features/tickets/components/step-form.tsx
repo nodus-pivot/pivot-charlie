@@ -6,13 +6,13 @@ import { CrownSimple, Package } from "@phosphor-icons/react";
 import { BigTick } from "@/components/ui/big-tick";
 import { Button } from "@/components/ui/button";
 import { ChoicePair } from "@/components/ui/choice-pair";
-import { STAGE_LABELS, TEST_KINDS, TEST_LABELS, nextStage, type Step, type TestKind } from "@/features/pipeline";
+import { STAGE_LABELS, TEST_KINDS, TEST_LABELS, nextStage, type Step, type TestKind, type TestResult } from "@/features/pipeline";
 import { formatDate, formatTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { advanceTicket, clearTest, failTest, passTest, postToSlack, saveShipping, sendBack, sendInvoice, setPartsReceived, setPaymentAmount, setPaymentReceived, setStepAnswer, setStepNotes, skipToShip, updateShipTo, voidInvoice } from "../actions";
+import { advanceTicket, postToSlack, saveShipping, sendBack, sendInvoice, setPartsReceived, setPaymentAmount, setPaymentReceived, setStepAnswer, setStepNotes, setTestNotes, setTestResult, skipToShip, updateShipTo, voidInvoice } from "../actions";
 import { SlackCard, parseSlackBody } from "./slack-card";
 import { StepActions } from "./step-actions";
-import { TestRows } from "./test-rows";
+import { TestRows, type TestResults } from "./test-rows";
 import { PhotoStrip } from "./photo-strip";
 import { PaymentStep, type InvoiceView } from "./payment-step";
 import { ShipStep, type ShipLabel } from "./ship-step";
@@ -39,12 +39,13 @@ export type StepFormProps = {
   needsPayment: boolean;
   issue: string | null;
   inspectNotes: string | null;
-  /** The Repair step's "what you did": the starting draft for the Payment memo. */
+  /** "What you did" from Repair & test: the starting draft for the Payment memo. */
   repairNotes: string | null;
   customer: string;
   watch: string;
   payment: { amount: number | null; invoice: InvoiceView | null };
-  tests: { attempt: number; passed: TestKind[]; previousFails: { attempt: number; kind: TestKind; note: string | null }[] };
+  /** Repair & test: the result of each check so far, and the notes under them. */
+  tests: { results: TestResults; notes: string };
   ship: { carrier: string; tracking: string; label: ShipLabel | null; voidedLabels: string[]; labelsReady: boolean; shipTo: Address | null; everett: boolean; email: string | null; shippedEmailAt: string | null };
   slackChannel: string | null;
   slack: { postedAt: string; by: string; body: string; replies: number; lastReply: string | null; failed: string | null; repliesError: string | null } | null;
@@ -58,7 +59,6 @@ const NOTES: Partial<Record<Step, { label: string; placeholder: string }>> = {
   inspect: { label: "Additional comments", placeholder: "What you found on the bench" },
   supply: { label: "Parts you need · one per line", placeholder: "1× Dial, Sector GMT (black)" },
   repair: { label: "What you did", placeholder: "Replaced crown tube and signed crown…" },
-  test: { label: "Test notes", placeholder: "+2 s/d dial up, amplitude 280°. 200 m pass." },
   payment: { label: "Memo for the customer", placeholder: "Replaced the sapphire crystal and cleaned the bezel. Pressure tested to 200 m." },
 };
 
@@ -66,8 +66,7 @@ const PRIMARY: Record<Step, string> = {
   check_in: "Received",
   inspect: "Inspection done",
   supply: "Parts in hand",
-  repair: "Repaired",
-  test: "Tests passed",
+  repair: "Repair complete",
   payment: "Paid",
   ship: "Shipped",
 };
@@ -79,9 +78,8 @@ export function StepForm(p: StepFormProps) {
   const [notes, setNotes] = useState(p.notes || (p.stage === "payment" ? p.repairNotes ?? "" : ""));
   const [received, setReceived] = useState(!!p.doneAt);
   const [editingList, setEditingList] = useState(false);
-  const [passed, setPassed] = useState<TestKind[]>(p.tests.passed);
-  const [failing, setFailing] = useState<TestKind | null>(null);
-  const [failNote, setFailNote] = useState("");
+  const [results, setResults] = useState<TestResults>(p.tests.results);
+  const [testNotes, setTestNotes_] = useState(p.tests.notes);
   const [amount, setAmount] = useState(p.payment.amount?.toString() ?? "");
   const [ship, setShip] = useState({ carrier: p.ship.carrier, tracking: p.ship.tracking });
   const [tickedAt, setTickedAt] = useState<Date | null>(null);
@@ -147,17 +145,24 @@ export function StepForm(p: StepFormProps) {
     }, () => setEditingList(false));
   }
 
-  function toggleTest(kind: TestKind) {
+  function pickTest(kind: TestKind, result: TestResult | null) {
     if (!p.canAct) return;
-    const was = passed.includes(kind);
-    setPassed((x) => (was ? x.filter((k) => k !== kind) : [...x, kind]));
-    if (failing === kind) setFailing(null);
+    const was = results[kind] ?? null;
+    setResults((x) => ({ ...x, [kind]: result ?? undefined }));
     save(async () => {
-      const r = was ? await clearTest(p.number, kind) : await passTest(p.number, kind);
+      const r = await setTestResult(p.number, kind, result);
       if (!r.ok) {
-        setPassed((x) => (was ? [...x, kind] : x.filter((k) => k !== kind)));
+        setResults((x) => ({ ...x, [kind]: was ?? undefined }));
         setError(r.error);
       }
+    });
+  }
+
+  function blurTestNotes() {
+    if (!p.canAct || testNotes === p.tests.notes) return;
+    save(async () => {
+      const r = await setTestNotes(p.number, testNotes);
+      if (!r.ok) setError(r.error);
     });
   }
 
@@ -167,8 +172,8 @@ export function StepForm(p: StepFormProps) {
   if (p.stage === "inspect" && answer === null) left.push("answer yes or no");
   if (p.stage === "supply" && answer === null) left.push("answer yes or no");
   if (p.stage === "supply" && answer === false && !received) left.push(p.slack ? "parts received" : "request or confirm parts");
-  if (p.stage === "repair" && !answer) left.push("tick “Repair complete”");
-  if (p.stage === "test") left.push(...TEST_KINDS.filter((k) => !passed.includes(k)).map((k) => TEST_LABELS[k]));
+  if (p.stage === "repair") left.push(...TEST_KINDS.filter((k) => !results[k]).map((k) => TEST_LABELS[k]));
+  const failed = TEST_KINDS.filter((k) => results[k] === "fail");
   if (p.stage === "payment" && p.needsPayment && !answer) left.push("payment received");
   if (p.stage === "ship" && !ship.tracking.trim() && p.ship.label?.state !== "active") left.push("label or tracking");
   const parked = p.stage === "inspect" && answer === false;
@@ -221,7 +226,7 @@ export function StepForm(p: StepFormProps) {
         </Block>
       ) : null}
 
-      {noteSpec && p.stage !== "test" && p.stage !== "payment" && (p.stage !== "supply" || (answer === false && !p.slack)) ? (
+      {noteSpec && p.stage !== "payment" && (p.stage !== "supply" || (answer === false && !p.slack)) ? (
         <label className="flex flex-col gap-2">
           <span className="text-[11px] uppercase tracking-label text-ink-3">{noteSpec.label}</span>
           <textarea
@@ -282,35 +287,19 @@ export function StepForm(p: StepFormProps) {
       ) : null}
 
       {p.stage === "repair" ? (
-        <BigTick on={!!answer} onToggle={() => pickAnswer(!answer)} label="Repair complete" hint={answer ? tickHint("") : "Tick when the work above is done."} disabled={!p.canAct || pending} />
-      ) : null}
-
-      {p.stage === "test" ? (
         <>
-          {p.tests.attempt > 1 ? (
-            <span className="text-[11px] uppercase tracking-label text-amber">
-              Attempt {p.tests.attempt} · <span className="normal-case tracking-normal">{p.tests.previousFails.map((f) => `${TEST_LABELS[f.kind]} failed${f.note ? ` (${f.note})` : ""}`).join(" · ")}</span>
-            </span>
-          ) : null}
-          <TestRows
-            passed={passed}
-            failing={failing}
-            failNote={failNote}
-            onPass={toggleTest}
-            onFailPick={(k) => { setFailing(k); setFailNote(""); }}
-            onFailNote={setFailNote}
-            onSendBack={() => failing && run(() => failTest(p.number, failing, failNote))}
-            disabled={!p.canAct || pending}
-          />
+          <Block label="Checks" gap="gap-2.5">
+            <TestRows results={results} onPick={pickTest} disabled={!p.canAct || acting} />
+          </Block>
           <label className="flex flex-col gap-2">
             <span className="text-[11px] uppercase tracking-label text-ink-3">Test notes</span>
             <textarea
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              onBlur={blurNotes}
+              value={testNotes}
+              onChange={(e) => setTestNotes_(e.target.value)}
+              onBlur={blurTestNotes}
               disabled={!p.canAct}
               rows={2}
-              placeholder="+2 s/d dial up, amplitude 280°. 200 m pass."
+              placeholder={failed.length ? "What failed, and what the customer should know." : "+2 s/d dial up, amplitude 280°. 200 m pass."}
               className="min-h-[72px] w-full resize-y rounded-xs border border-border-strong bg-transparent px-3.5 py-3 text-[15px] leading-[1.6] text-ink outline-none placeholder:text-ink-3 focus:border-gold focus-visible:outline-none"
             />
           </label>
@@ -386,7 +375,7 @@ export function StepForm(p: StepFormProps) {
         onPrimary={() => run(() => advanceTicket(p.number))}
         blocked={parked}
         left={left}
-        note={parked ? "Parked until Nodus replies." : p.stage === "check_in" ? "Nothing else to fill in here." : p.stage === "ship" ? "Closes the ticket and writes the summary." : p.stage === "test" ? ["a Fail sends the watch back to Repair with the note attached", !p.needsPayment ? "Payment not required, skipped" : null].filter(Boolean).join(" · ") : undefined}
+        note={parked ? "Parked until Nodus replies." : p.stage === "check_in" ? "Nothing else to fill in here." : p.stage === "ship" ? "Closes the ticket and writes the summary." : p.stage === "repair" ? [failed.length ? `${failed.map((k) => TEST_LABELS[k]).join(", ")} failed: say why in the test notes` : null, !p.needsPayment ? "Payment not required, skipped" : null].filter(Boolean).join(" · ") || undefined : undefined}
         pending={pending}
         canAct={p.canAct}
         backLabel={prev && !parked ? STAGE_LABELS[prev] : null}

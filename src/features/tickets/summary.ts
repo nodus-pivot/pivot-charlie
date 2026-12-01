@@ -1,4 +1,4 @@
-import { STAGE_LABELS, STEPS, TEST_LABELS, stageIndex, type Stage, type Step, type TestKind } from "@/features/pipeline";
+import { STAGE_LABELS, STEPS, TEST_KINDS, TEST_LABELS, stageIndex, type Stage, type Step, type TestKind } from "@/features/pipeline";
 import { formatDate } from "@/lib/format";
 
 /**
@@ -29,8 +29,9 @@ export type SummaryInput = {
   ship_carrier: string | null;
   ship_tracking: string | null;
   steps: StepRecord[];
-  tests: { attempt: number; kind: string; result: string }[];
-  test_attempt: number;
+  /** The latest result of each check on Repair & test. */
+  tests: { kind: string; result: string }[];
+  test_notes: string | null;
   messages: { channel: "slack" | "email"; kind: string; created_at: string; reply_count: number; status?: "logged" | "sent" | "failed" }[];
 };
 
@@ -65,11 +66,7 @@ export function stepSummary(t: SummaryInput, stage: Step): string | null {
     case "supply":
       return s.answer ? "had parts" : s.answer === false ? ["Parts received", partsPhrase(s.notes)].filter(Boolean).join(" · ") : null;
     case "repair":
-      return firstLine(s.notes) ?? "Repaired";
-    case "test": {
-      const attempts = Math.max(1, ...t.tests.map((x) => x.attempt));
-      return [attempts > 1 ? `all pass · attempt ${attempts}` : "all pass", emailWord(t, "tested")].filter(Boolean).join(" · ");
-    }
+      return [firstLine(s.notes, 40) ?? "Repaired", testsPhrase(t.tests), emailWord(t, "tested")].filter(Boolean).join(" · ");
     case "payment":
       return [t.payment_amount != null ? `$${t.payment_amount.toFixed(0)} · paid` : "paid", emailWord(t, "invoice")].filter(Boolean).join(" · ");
     case "ship":
@@ -145,9 +142,7 @@ export function closedRows(
   rows.push({ label: "Parts", text: sup?.skipped ? "None · nothing wrong" : sup?.answer ? "Had on bench" : sup?.answer === false ? [partsPhrase(sup.notes) ?? "parts requested", sup.done_at ? `received ${d(sup.done_at)}` : null].filter(Boolean).join(" · ") : "—" });
   const rep = s("repair");
   rows.push({ label: "Repaired", text: rep?.skipped ? "Nothing to repair" : [rep?.notes, d(rep?.done_at)].filter(Boolean).join(" · ") || "—" });
-  const attempts = Math.max(1, ...t.tests.map((x) => x.attempt));
-  const tst = s("test");
-  rows.push({ label: "Tested", text: tst?.skipped ? "Skipped · nothing wrong" : [`${Object.values(TEST_LABELS).map((l, i) => (i ? l.toLowerCase() : l)).join(", ")} · all pass`, attempts > 1 ? `on attempt ${attempts}` : null].filter(Boolean).join(" · ") });
+  rows.push({ label: "Tested", text: rep?.skipped ? "Skipped · nothing wrong" : [testsLine(t.tests), t.test_notes?.trim() || null].filter(Boolean).join(" · ") || "—" });
   const pay = s("payment");
   rows.push({ label: "Payment", text: pay?.skipped || !t.needs_payment ? "Not required · warranty" : [t.payment_amount != null ? `$${t.payment_amount.toFixed(2)}` : null, pay?.answer ? `paid ${d(pay.done_at) ?? ""}`.trim() : "not paid · shipped on an owner override"].filter(Boolean).join(" · ") });
   const shipped = s("ship");
@@ -156,8 +151,28 @@ export function closedRows(
   return rows;
 }
 
-/** Test kinds without a pass in the current attempt, in order. */
-export function testsLeft(tests: { attempt: number; kind: string; result: string }[], attempt: number): TestKind[] {
-  const passed = new Set(tests.filter((x) => x.attempt === attempt && x.result === "pass").map((x) => x.kind));
-  return (["time", "water", "looks"] as TestKind[]).filter((k) => !passed.has(k));
+/** Checks with no result yet, in order. */
+export function testsLeft(tests: { kind: string }[]): TestKind[] {
+  const seen = new Set(tests.map((x) => x.kind));
+  return TEST_KINDS.filter((k) => !seen.has(k));
+}
+
+function kindsWith(tests: { kind: string; result: string }[], result: "pass" | "fail"): string[] {
+  return TEST_KINDS.filter((k) => tests.some((x) => x.kind === k && x.result === result)).map((k) => TEST_LABELS[k].toLowerCase());
+}
+
+/** The rail's short word: "all pass" · "water resistance failed" · null while results are missing. */
+export function testsPhrase(tests: { kind: string; result: string }[]): string | null {
+  const failed = kindsWith(tests, "fail");
+  if (failed.length) return `${failed.join(", ")} failed`;
+  return testsLeft(tests).length ? null : "all pass";
+}
+
+/** The closed record's line: "Timekeeping, water resistance, looks · all pass" · "Water resistance failed · timekeeping, looks pass". */
+export function testsLine(tests: { kind: string; result: string }[]): string | null {
+  const cap = (x: string) => x.replace(/^./, (c) => c.toUpperCase());
+  const failed = kindsWith(tests, "fail");
+  const passed = kindsWith(tests, "pass");
+  if (!failed.length) return passed.length ? `${cap(passed.join(", "))} · ${testsLeft(tests).length ? "pass" : "all pass"}` : null;
+  return [`${cap(failed.join(", "))} failed`, passed.length ? `${passed.join(", ")} pass` : null].filter(Boolean).join(" · ");
 }

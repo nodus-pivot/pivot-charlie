@@ -1,11 +1,12 @@
 -- Pivot Charlie: baseline schema (v2, Oct 23 2026).
 --
--- Replaces the nine migrations of the first build. The seven-step flow from
--- the design handoff: Check in → Inspect → Supply → Repair → Test → Payment →
--- Ship → Closed. Every step is one row in ticket_steps (answer, notes, done).
--- No catalog: the watch is text, parts are a free-text list. Every Slack post
--- and email is a ticket_messages row. Parked / waiting / awaiting payment are
--- computed in the ticket_board view, never stored.
+-- Replaces the nine migrations of the first build. Six steps: Check in →
+-- Inspect → Supply → Repair & test → Payment → Ship → Closed (Repair and Test
+-- were one step each until Nov 30 2026). Every step is one row in ticket_steps
+-- (answer, notes, done). No catalog: the watch is text, parts are a free-text
+-- list. Every Slack post and every email, in or out, is a ticket_messages row.
+-- Parked / waiting / awaiting payment are computed in the ticket_board view,
+-- never stored.
 
 create extension if not exists citext;
 -- Vault keeps integration keys encrypted at rest (Supabase installs it by default).
@@ -14,7 +15,7 @@ create schema if not exists app;
 
 -- ================================================================ enums
 create type member_role as enum ('owner', 'admin', 'brand_rep', 'watchmaker');
-create type stage as enum ('check_in', 'inspect', 'supply', 'repair', 'test', 'payment', 'ship', 'closed');
+create type stage as enum ('check_in', 'inspect', 'supply', 'repair', 'payment', 'ship', 'closed');
 create type coverage as enum ('warranty', 'paid');
 create type ticket_source as enum ('sheet', 'by_hand');
 create type test_kind as enum ('time', 'water', 'looks');
@@ -23,7 +24,8 @@ create type photo_kind as enum ('customer', 'bench');
 create type sheet_row_status as enum ('imported', 'dismissed');
 create type writeback_status as enum ('pending', 'done', 'failed');
 create type message_channel as enum ('slack', 'email');
-create type message_kind as enum ('parts_needed', 'cannot_replicate', 'received', 'shipped', 'invoice', 'tested');
+-- update = written to the customer by the team; reply = written back by the customer.
+create type message_kind as enum ('parts_needed', 'cannot_replicate', 'received', 'shipped', 'invoice', 'tested', 'update', 'reply');
 create type message_status as enum ('logged', 'sent', 'failed');
 create type invoice_status as enum ('creating', 'open', 'paid', 'void', 'expired', 'failed');
 create type label_direction as enum ('inbound', 'outbound');
@@ -153,7 +155,8 @@ create table tickets (
   stripe_customer_id text,
   return_to_everett boolean not null default false,
 
-  test_attempt int not null default 1,
+  -- Readings and anything that failed, from the Repair & test step.
+  test_notes text,
   -- Typed by hand, or copied from the ticket's active outbound label (ticket_labels).
   ship_carrier text,
   ship_tracking text,
@@ -179,8 +182,8 @@ create trigger tickets_updated_at before update on tickets
 --   check_in  answer = I have the watch                    done = received
 --   inspect   answer = reported issue present (No parks)   notes = comments (optional)
 --   supply    answer = have the parts (No = list + Slack)  notes = parts list   done = had or received
---   repair    answer = repair complete                     notes = what you did
---   test      answer = all three pass (ticket_tests)       notes = test notes
+--   repair    answer = all three checks passed (ticket_tests; set on the way out)   notes = what you did
+--             (test notes live on tickets.test_notes)
 --   payment   answer = payment received                    notes = memo for the customer (invoice)   skipped = warranty
 --   ship      done = shipped
 create table ticket_steps (
@@ -198,8 +201,11 @@ create table ticket_steps (
 create trigger ticket_steps_updated_at before update on ticket_steps
   for each row execute function app.set_updated_at();
 
--- Every outbound Slack post and customer email. Emails stay `logged` until a
--- mailer is switched on; Slack rows carry the message ts and reply count.
+-- Every Slack post and every customer email, in or out. Outbound emails stay
+-- `logged` until a mailer is switched on; Slack rows carry the message ts and
+-- reply count. An email's external_id is its Message-ID: every email on a
+-- ticket goes out as a reply to the ones before it, so the customer sees one
+-- conversation. A customer's answer comes in as kind `reply` (see mail_sync).
 create table ticket_messages (
   id uuid primary key default gen_random_uuid(),
   ticket_id uuid not null references tickets(id) on delete cascade,
@@ -215,10 +221,15 @@ create table ticket_messages (
   last_reply text,
   replies_checked_at timestamptz,
   replies_error text,
+  -- Replies only: who wrote it ("Dana K <dana@example.com>") and when the team first opened it.
+  sender text,
+  read_at timestamptz,
   created_by uuid references profiles(id),
   created_at timestamptz not null default now()
 );
 create index ticket_messages_ticket on ticket_messages (ticket_id, created_at);
+-- A Message-ID is stored once, so reading the inbox twice never doubles a reply.
+create unique index one_row_per_email_id on ticket_messages (external_id) where channel = 'email' and external_id is not null;
 -- Received, tested and shipped go to the customer once per ticket, whatever happens upstream.
 create unique index one_email_per_kind on ticket_messages (ticket_id, kind) where channel = 'email' and kind in ('received', 'tested', 'shipped');
 
@@ -285,18 +296,27 @@ create table ticket_labels (
 create unique index one_live_label_per_direction on ticket_labels (ticket_id, direction) where status in ('creating', 'active');
 create index ticket_labels_ticket on ticket_labels (ticket_id, created_at);
 
--- Time / Water / Looks per attempt. A Fail sends the ticket back to Repair and
--- the next visit to Test starts a new attempt; earlier attempts stay.
+-- Time / Water / Looks on the Repair & test step: the latest result of each
+-- check. A Fail does not hold the ticket; what failed goes in tickets.test_notes.
 create table ticket_tests (
   id uuid primary key default gen_random_uuid(),
   ticket_id uuid not null references tickets(id) on delete cascade,
-  attempt int not null default 1,
   kind test_kind not null,
   result test_result not null,
-  note text,
   created_by uuid references profiles(id),
   created_at timestamptz not null default now(),
-  unique (ticket_id, attempt, kind)
+  unique (ticket_id, kind)
+);
+
+-- Where the inbox reader stopped, one row per mailbox. Replies to ticket
+-- emails are addressed to <mailbox>+pivot@…; only those are ever fetched.
+-- Service role only.
+create table mail_sync (
+  mailbox text primary key,
+  uid_validity bigint,
+  last_uid bigint not null default 0,
+  checked_at timestamptz,
+  error text
 );
 
 -- Paths into the private "photos" bucket: tickets/<ticket_id>/<file>.
@@ -667,7 +687,7 @@ create trigger ticket_invoices_paid after update of status on ticket_invoices
 
 create or replace function app.stage_order() returns stage[]
 language sql immutable as $$
-  select '{check_in,inspect,supply,repair,test,payment,ship,closed}'::stage[]
+  select '{check_in,inspect,supply,repair,payment,ship,closed}'::stage[]
 $$;
 
 create or replace function app.mark_step_done(p_ticket uuid, p_stage stage, p_skipped boolean default false)
@@ -680,7 +700,7 @@ returns void language sql security definer set search_path = public as $$
 $$;
 
 -- Forward one step. The gate is the current step's row plus its own rule.
--- Test → Payment skips straight to Ship on a warranty ticket.
+-- Repair & test → Payment skips straight to Ship on a warranty ticket.
 create or replace function advance(p_ticket uuid, p_override boolean default false)
 returns stage language plpgsql security definer set search_path = public as $$
 declare
@@ -689,6 +709,7 @@ declare
   v_order stage[] := app.stage_order();
   v_ix int;
   v_to stage;
+  v_results int;
   v_passes int;
   v_payload jsonb := null;
 begin
@@ -710,10 +731,11 @@ begin
     if s.answer is null then raise exception 'answer "Do you have the parts?" first'; end if;
     if not s.answer and s.done_at is null then raise exception 'tick "Parts received" once everything is on the bench'; end if;
   elsif t.stage = 'repair' then
-    if not coalesce(s.answer, false) then raise exception 'tick "Repair complete" first'; end if;
-  elsif t.stage = 'test' then
-    select count(*) into v_passes from ticket_tests x where x.ticket_id = p_ticket and x.attempt = t.test_attempt and x.result = 'pass';
-    if v_passes < 3 then raise exception 'all three checks must pass'; end if;
+    -- Every check needs a result. A Fail does not hold the ticket.
+    select count(*), count(*) filter (where x.result = 'pass') into v_results, v_passes
+      from ticket_tests x where x.ticket_id = p_ticket;
+    if v_results < 3 then raise exception 'mark each check Pass or Fail first'; end if;
+    update ticket_steps set answer = (v_passes = 3) where ticket_id = p_ticket and stage = 'repair';
   elsif t.stage = 'payment' then
     if t.needs_payment and not coalesce(s.answer, false) then
       if not (p_override and app.is_admin_of(t.workspace_id)) then raise exception 'payment has not been received'; end if;
@@ -753,8 +775,8 @@ begin
   return v_to;
 end $$;
 
--- Back to an earlier open step. Clears done_at from that step on; Test →
--- Repair starts the next test attempt.
+-- Back to an earlier open step. Clears done_at from that step on. The check
+-- results stay; they can be changed again once the ticket is back on Repair & test.
 create or replace function send_back(p_ticket uuid, p_to stage)
 returns void language plpgsql security definer set search_path = public as $$
 declare
@@ -774,16 +796,12 @@ begin
 
   update ticket_steps set done_at = null, done_by = null, skipped = false
    where ticket_id = p_ticket and array_position(v_order, stage) >= v_to_ix;
-  if t.stage = 'test' and p_to = 'repair' then
-    update tickets set test_attempt = test_attempt + 1 where id = p_ticket;
-    update ticket_steps set answer = null where ticket_id = p_ticket and stage = 'repair';
-  end if;
   update tickets set stage = p_to where id = p_ticket;
   insert into ticket_events (ticket_id, type, actor_id, from_stage, to_stage)
   values (p_ticket, 'sent_back', auth.uid(), t.stage, p_to);
 end $$;
 
--- "Nothing wrong · skip to Ship" from Inspect. Supply, Repair and Test are
+-- "Nothing wrong · skip to Ship" from Inspect. Supply and Repair & test are
 -- marked skipped; Payment too unless the ticket needs payment.
 create or replace function skip_to_ship(p_ticket uuid)
 returns stage language plpgsql security definer set search_path = public as $$
@@ -802,12 +820,11 @@ begin
   perform app.mark_step_done(p_ticket, 'inspect', false);
   perform app.mark_step_done(p_ticket, 'supply', true);
   perform app.mark_step_done(p_ticket, 'repair', true);
-  perform app.mark_step_done(p_ticket, 'test', true);
   if t.needs_payment then v_to := 'payment'; else perform app.mark_step_done(p_ticket, 'payment', true); end if;
 
   update tickets set stage = v_to where id = p_ticket;
   insert into ticket_events (ticket_id, type, actor_id, from_stage, to_stage, body)
-  values (p_ticket, 'skipped', auth.uid(), 'inspect', v_to, 'Nothing wrong: skipped Supply, Repair and Test');
+  values (p_ticket, 'skipped', auth.uid(), 'inspect', v_to, 'Nothing wrong: skipped Supply and Repair & test');
   perform app.queue_writeback(p_ticket, 'Solution', rtrim('Nothing wrong. ' || coalesce(left(s.notes, 1900), '')));
   perform app.queue_writeback(p_ticket, 'Repair Completed?', 'TRUE');
   return v_to;
@@ -831,7 +848,7 @@ end $$;
 -- ================================================================ create_ticket
 -- The one way a ticket comes into being. Assigns the number (prefix + YY +
 -- 4 digits, per workspace and year), writes the optional sheet ledger row,
--- the ticket, its seven step rows and the 'created' event in one transaction.
+-- the ticket, its six step rows and the 'created' event in one transaction.
 create or replace function create_ticket(p jsonb)
 returns table (id uuid, number text)
 language plpgsql security definer set search_path = public as $$
@@ -904,7 +921,7 @@ select
   t.id, t.number, t.workspace_id, t.brand_id, t.stage, t.source,
   t.customer_name, t.watch, t.priority, t.needs_payment, t.payment_amount,
   inv.created_at as invoice_sent_at, inv.status as invoice_status, inv.due_at as invoice_due_at, inv.hosted_url as invoice_url,
-  t.return_to_everett, t.coverage, t.test_attempt, t.created_at, t.closed_at,
+  t.return_to_everett, t.coverage, t.created_at, t.closed_at,
   ci.done_at as received_at,
   coalesce(e.entered_at, t.created_at) as stage_entered_at,
   (t.stage = 'inspect' and ins.answer = false) as parked,
@@ -913,7 +930,10 @@ select
   sup.notes as parts_list,
   (t.stage = 'payment' and t.needs_payment and pay.answer is distinct from true) as awaiting_payment,
   coalesce(pay.answer, false) as payment_received,
-  (select count(*) from ticket_tests x where x.ticket_id = t.id and x.attempt = t.test_attempt and x.result = 'pass')::int as tests_passed,
+  (select count(*) from ticket_tests x where x.ticket_id = t.id and x.result = 'pass')::int as tests_passed,
+  (select count(*) from ticket_tests x where x.ticket_id = t.id and x.result = 'fail')::int as tests_failed,
+  -- Customer replies nobody on the team has opened yet.
+  (select count(*) from ticket_messages m where m.ticket_id = t.id and m.channel = 'email' and m.kind = 'reply' and m.read_at is null)::int as unread_replies,
   (coalesce(trim(t.ship_tracking), '') <> '' or exists (select 1 from ticket_labels l where l.ticket_id = t.id and l.direction = 'outbound' and l.status = 'active')) as ship_ready,
   case when rep.skipped then 'nothing wrong' else nullif(trim(rep.notes), '') end as outcome,
   lm.reply_count as slack_replies,
@@ -1034,6 +1054,7 @@ alter table ticket_messages enable row level security;
 alter table ticket_invoices enable row level security;
 alter table ticket_labels enable row level security;
 alter table ticket_tests enable row level security;
+alter table mail_sync enable row level security;  -- no policies: the service role only
 alter table ticket_photos enable row level security;
 alter table ticket_events enable row level security;
 alter table sheet_writebacks enable row level security;
@@ -1118,9 +1139,9 @@ create policy sheet_writebacks_read on sheet_writebacks for select to authentica
 
 -- ================================================================ column privileges
 select app.grant_columns_except('tickets', 'update',
-  array['stage', 'closed_at', 'number', 'workspace_id', 'brand_id', 'source', 'sheet_row_id', 'test_attempt', 'created_by', 'created_at', 'updated_at', 'search']);
+  array['stage', 'closed_at', 'number', 'workspace_id', 'brand_id', 'source', 'sheet_row_id', 'created_by', 'created_at', 'updated_at', 'search']);
 select app.grant_columns_except('ticket_steps', 'update', array['ticket_id', 'stage', 'skipped', 'updated_at']);
-select app.grant_columns_except('ticket_messages', 'update', array['id', 'ticket_id', 'channel', 'kind', 'created_by', 'created_at']);
+select app.grant_columns_except('ticket_messages', 'update', array['id', 'ticket_id', 'channel', 'kind', 'sender', 'created_by', 'created_at']);
 select app.grant_columns_except('ticket_invoices', 'update', array['id', 'ticket_id', 'amount', 'created_at', 'created_by']);
 select app.grant_columns_except('profiles', 'update', array['id', 'email', 'is_active', 'created_at', 'updated_at']);
 select app.grant_columns_except('workspaces', 'update', array['id', 'created_at', 'updated_at', 'shipstation_key_hint', 'shipstation_key_set_at']);
@@ -1183,6 +1204,7 @@ grant execute on function clear_shipstation_key(uuid) to authenticated;
 revoke all on function get_shipstation_key(uuid) from public, anon, authenticated;
 grant execute on function get_shipstation_key(uuid) to service_role;
 grant select on ticket_board to authenticated;
+revoke all on mail_sync from anon, authenticated;
 revoke all on function customer_ticket_status(text, text) from public;
 revoke all on function customer_request_address_update(text, text, jsonb) from public;
 grant execute on function customer_ticket_status(text, text) to anon, authenticated;

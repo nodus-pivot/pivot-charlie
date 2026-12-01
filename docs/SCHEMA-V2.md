@@ -68,3 +68,18 @@ The restricted key lives in `STRIPE_API` (Vercel and `.env.local`). It needs Cus
 write access. Invoices use `collection_method: send_invoice` with `days_until_due: 7` and are never emailed by
 Stripe: Pivot logs the pay link as an `invoice` email and shows it on the Payment step. No webhook yet; the ticket
 page polls `invoices.retrieve` for the open invoice.
+
+## Nov 30, 2026 · Repair and Test are one step
+
+Six steps: check_in → inspect → supply → **repair** (shown as "Repair & test") → payment → ship → closed.
+The live database was changed in place with `supabase/delta-2026-11-30-repair-and-test.sql`; the baseline
+carries the same end state for a fresh reset.
+
+- `stage` enum loses `test`. Tickets that sat at Test moved to Repair & test with their results; the
+  `repair` step row took over Test's `done_at` / `done_by`, and the old repair → test moves left the timeline.
+- `ticket_tests` holds the latest result of each check: unique (ticket_id, kind), no `attempt`, no `note`.
+  `tickets.test_attempt` is gone; `tickets.test_notes` holds the notes under the checks.
+- `advance()` on repair needs a result for all three checks, pass or fail. A fail does not hold the
+  ticket. It sets the repair row's `answer` to "all three passed", and the "Testing passed" email goes
+  out only then. `send_back()` keeps the results. `skip_to_ship()` skips Supply and Repair & test.
+- `ticket_board` gains `tests_failed`; `tests_passed` + `tests_failed` is how far the checks are.

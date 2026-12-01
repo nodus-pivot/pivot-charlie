@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getCurrentUser } from "@/features/auth/queries";
-import { STEPS, TEST_KINDS, TEST_LABELS, canActOn, isAdminOf, type Step, type TestKind } from "@/features/pipeline";
+import { STEPS, TEST_KINDS, canActOn, isAdminOf, type Step, type TestKind, type TestResult } from "@/features/pipeline";
 import { createClient } from "@/lib/supabase/server";
 import { drainQuietly } from "@/features/intake/writebacks";
 import { countryField } from "@/features/intake/schema";
@@ -157,7 +157,7 @@ async function unparkOr(ticketNumber: string, stage: Step, answer: boolean | nul
   return { ok: false as const, error: "Your role doesn't own this step." };
 }
 
-/** The step's free text: inspection comments, parts list, what you did, test notes, the customer memo on Payment. Saved on blur. */
+/** The step's free text: inspection comments, parts list, what you did, the customer memo on Payment. Saved on blur. */
 export async function setStepNotes(ticketNumber: string, stage: Step, notes: string): Promise<ActionResult> {
   const parsed = stepEnum.safeParse(stage);
   if (!parsed.success) return { ok: false, error: "Unknown step." };
@@ -184,7 +184,11 @@ export async function setPartsReceived(ticketNumber: string, received: boolean):
   return { ok: true };
 }
 
-/** Forward one step. The database enforces the gate; Check in and Ship also log their customer email. */
+/**
+ * Forward one step. The database enforces the gate. Three steps send their
+ * customer email on the way out: Check in, Repair & test (only when every
+ * check passed: "Testing passed" must be true) and Ship.
+ */
 export async function advanceTicket(ticketNumber: string, opts: { override?: boolean } = {}): Promise<ActionResult> {
   const t = await load(ticketNumber);
   if (!t.ok) return t;
@@ -192,7 +196,10 @@ export async function advanceTicket(ticketNumber: string, opts: { override?: boo
   const { error } = await t.supabase.rpc("advance", { p_ticket: t.id, p_override: !!opts.override });
   if (error) return { ok: false, error: message(error) };
   if (from === "check_in") await emailTicket(t, "received");
-  if (from === "test") await emailTicket(t, "tested");
+  if (from === "repair") {
+    const { data: repair } = await t.supabase.from("ticket_steps").select("answer").eq("ticket_id", t.id).eq("stage", "repair").maybeSingle();
+    if (repair?.answer) await emailTicket(t, "tested");
+  }
   if (from === "ship") await emailTicket(t, "shipped");
   await drainQuietly(t.id);
   refresh(ticketNumber);
@@ -350,60 +357,31 @@ export async function postToSlack(ticketNumber: string, kind: "parts_needed" | "
   return { ok: true, slack: slack.ok ? { ok: true } : { ok: false, error: slack.error } };
 }
 
-/* ---------------------------------------------------------------- test */
-
-async function upsertTest(t: Loaded, kind: TestKind, result: "pass" | "fail", note: string | null) {
-  const { data: ticket } = await t.supabase.from("tickets").select("test_attempt").eq("id", t.id).single();
-  const attempt = ticket?.test_attempt ?? 1;
-  const { data: existing } = await t.supabase.from("ticket_tests").select("id").eq("ticket_id", t.id).eq("attempt", attempt).eq("kind", kind).maybeSingle();
-  return existing
-    ? t.supabase.from("ticket_tests").update({ result, note, created_by: t.userId }).eq("id", existing.id)
-    : t.supabase.from("ticket_tests").insert({ ticket_id: t.id, attempt, kind, result, note, created_by: t.userId });
-}
+/* ---------------------------------------------------------------- repair & test */
 
 const testKind = z.enum(TEST_KINDS);
+const testResult = z.enum(["pass", "fail"]).nullable();
 
-export async function passTest(ticketNumber: string, kind: TestKind): Promise<ActionResult> {
-  const parsed = testKind.safeParse(kind);
+/** One check's result on Repair & test: pass, fail, or null to clear it. A fail does not hold the ticket. */
+export async function setTestResult(ticketNumber: string, kind: TestKind, result: TestResult | null): Promise<ActionResult> {
+  const parsed = z.object({ kind: testKind, result: testResult }).safeParse({ kind, result });
   if (!parsed.success) return { ok: false, error: "Unknown check." };
-  const t = await loadForStep(ticketNumber, "test");
+  const t = await loadForStep(ticketNumber, "repair");
   if (!t.ok) return t;
-  const { error } = await upsertTest(t, parsed.data, "pass", null);
+  const { error } = parsed.data.result
+    ? await t.supabase.from("ticket_tests").upsert({ ticket_id: t.id, kind: parsed.data.kind, result: parsed.data.result, created_by: t.userId, created_at: new Date().toISOString() }, { onConflict: "ticket_id,kind" })
+    : await t.supabase.from("ticket_tests").delete().eq("ticket_id", t.id).eq("kind", parsed.data.kind);
   if (error) return { ok: false, error: message(error) };
   refresh(ticketNumber);
   return { ok: true };
 }
 
-/** Clear a pass (undo) for the current attempt. */
-export async function clearTest(ticketNumber: string, kind: TestKind): Promise<ActionResult> {
-  const parsed = testKind.safeParse(kind);
-  if (!parsed.success) return { ok: false, error: "Unknown check." };
-  const t = await loadForStep(ticketNumber, "test");
+/** Readings and anything that failed, typed under the checks. Saved on blur. */
+export async function setTestNotes(ticketNumber: string, notes: string): Promise<ActionResult> {
+  const t = await loadForStep(ticketNumber, "repair");
   if (!t.ok) return t;
-  const { data: ticket } = await t.supabase.from("tickets").select("test_attempt").eq("id", t.id).single();
-  const { error } = await t.supabase.from("ticket_tests").delete().eq("ticket_id", t.id).eq("attempt", ticket?.test_attempt ?? 1).eq("kind", parsed.data);
+  const { error } = await t.supabase.from("tickets").update({ test_notes: notes.trim().slice(0, 4000) || null }).eq("id", t.id);
   if (error) return { ok: false, error: message(error) };
-  refresh(ticketNumber);
-  return { ok: true };
-}
-
-/** Record the fail with its note, then send the watch back to Repair. The attempt counter bumps in send_back. */
-export async function failTest(ticketNumber: string, kind: TestKind, note: string): Promise<ActionResult> {
-  const parsed = testKind.safeParse(kind);
-  if (!parsed.success) return { ok: false, error: "Unknown check." };
-  const t = await loadForStep(ticketNumber, "test");
-  if (!t.ok) return t;
-  const text = note.trim().slice(0, 500) || null;
-  const { error } = await upsertTest(t, parsed.data, "fail", text);
-  if (error) return { ok: false, error: message(error) };
-  const { error: e2 } = await t.supabase.rpc("send_back", { p_ticket: t.id, p_to: "repair" });
-  if (e2) return { ok: false, error: message(e2) };
-  await t.supabase.from("ticket_events").insert({
-    ticket_id: t.id,
-    type: "comment",
-    actor_id: t.userId,
-    body: `${TEST_LABELS[parsed.data]} check failed${text ? `: ${text.replace(/[.\s]+$/, "")}` : ""}. Back to Repair.`,
-  });
   refresh(ticketNumber);
   return { ok: true };
 }

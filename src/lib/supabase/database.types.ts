@@ -55,6 +55,30 @@ export type Database = {
           },
         ]
       }
+      mail_sync: {
+        Row: {
+          checked_at: string | null
+          error: string | null
+          last_uid: number
+          mailbox: string
+          uid_validity: number | null
+        }
+        Insert: {
+          checked_at?: string | null
+          error?: string | null
+          last_uid?: number
+          mailbox: string
+          uid_validity?: number | null
+        }
+        Update: {
+          checked_at?: string | null
+          error?: string | null
+          last_uid?: number
+          mailbox?: string
+          uid_validity?: number | null
+        }
+        Relationships: []
+      }
       memberships: {
         Row: {
           brand_id: string | null
@@ -501,10 +525,12 @@ export type Database = {
           id: string
           kind: Database["public"]["Enums"]["message_kind"]
           last_reply: string | null
+          read_at: string | null
           recipient: string | null
           replies_checked_at: string | null
           replies_error: string | null
           reply_count: number
+          sender: string | null
           status: Database["public"]["Enums"]["message_status"]
           subject: string | null
           ticket_id: string
@@ -519,10 +545,12 @@ export type Database = {
           id?: string
           kind: Database["public"]["Enums"]["message_kind"]
           last_reply?: string | null
+          read_at?: string | null
           recipient?: string | null
           replies_checked_at?: string | null
           replies_error?: string | null
           reply_count?: number
+          sender?: string | null
           status?: Database["public"]["Enums"]["message_status"]
           subject?: string | null
           ticket_id: string
@@ -537,10 +565,12 @@ export type Database = {
           id?: string
           kind?: Database["public"]["Enums"]["message_kind"]
           last_reply?: string | null
+          read_at?: string | null
           recipient?: string | null
           replies_checked_at?: string | null
           replies_error?: string | null
           reply_count?: number
+          sender?: string | null
           status?: Database["public"]["Enums"]["message_status"]
           subject?: string | null
           ticket_id?: string
@@ -678,32 +708,26 @@ export type Database = {
       }
       ticket_tests: {
         Row: {
-          attempt: number
           created_at: string
           created_by: string | null
           id: string
           kind: Database["public"]["Enums"]["test_kind"]
-          note: string | null
           result: Database["public"]["Enums"]["test_result"]
           ticket_id: string
         }
         Insert: {
-          attempt?: number
           created_at?: string
           created_by?: string | null
           id?: string
           kind: Database["public"]["Enums"]["test_kind"]
-          note?: string | null
           result: Database["public"]["Enums"]["test_result"]
           ticket_id: string
         }
         Update: {
-          attempt?: number
           created_at?: string
           created_by?: string | null
           id?: string
           kind?: Database["public"]["Enums"]["test_kind"]
-          note?: string | null
           result?: Database["public"]["Enums"]["test_result"]
           ticket_id?: string
         }
@@ -759,7 +783,7 @@ export type Database = {
           source: Database["public"]["Enums"]["ticket_source"]
           stage: Database["public"]["Enums"]["stage"]
           stripe_customer_id: string | null
-          test_attempt: number
+          test_notes: string | null
           updated_at: string
           watch: string
           workspace_id: string
@@ -791,7 +815,7 @@ export type Database = {
           source?: Database["public"]["Enums"]["ticket_source"]
           stage?: Database["public"]["Enums"]["stage"]
           stripe_customer_id?: string | null
-          test_attempt?: number
+          test_notes?: string | null
           updated_at?: string
           watch: string
           workspace_id: string
@@ -823,7 +847,7 @@ export type Database = {
           source?: Database["public"]["Enums"]["ticket_source"]
           stage?: Database["public"]["Enums"]["stage"]
           stripe_customer_id?: string | null
-          test_attempt?: number
+          test_notes?: string | null
           updated_at?: string
           watch?: string
           workspace_id?: string
@@ -932,8 +956,9 @@ export type Database = {
           source: Database["public"]["Enums"]["ticket_source"] | null
           stage: Database["public"]["Enums"]["stage"] | null
           stage_entered_at: string | null
-          test_attempt: number | null
+          tests_failed: number | null
           tests_passed: number | null
+          unread_replies: number | null
           waiting_for_parts: boolean | null
           watch: string | null
           workspace_id: string | null
@@ -1027,6 +1052,8 @@ export type Database = {
         | "shipped"
         | "invoice"
         | "tested"
+        | "update"
+        | "reply"
       message_status: "logged" | "sent" | "failed"
       photo_kind: "customer" | "bench"
       sheet_row_status: "imported" | "dismissed"
@@ -1035,7 +1062,6 @@ export type Database = {
         | "inspect"
         | "supply"
         | "repair"
-        | "test"
         | "payment"
         | "ship"
         | "closed"
@@ -1183,6 +1209,8 @@ export const Constants = {
         "shipped",
         "invoice",
         "tested",
+        "update",
+        "reply",
       ],
       message_status: ["logged", "sent", "failed"],
       photo_kind: ["customer", "bench"],
@@ -1192,7 +1220,6 @@ export const Constants = {
         "inspect",
         "supply",
         "repair",
-        "test",
         "payment",
         "ship",
         "closed",

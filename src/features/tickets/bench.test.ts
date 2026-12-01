@@ -33,6 +33,7 @@ function row(over: Partial<BenchRow> & { number: string; stage: BenchRow["stage"
     parts_list: null,
     awaiting_payment: false,
     tests_passed: 0,
+    tests_failed: 0,
     ship_ready: false,
     outcome: null,
     shipped_by: null,
@@ -48,9 +49,9 @@ const rows: BenchRow[] = [
   row({ number: "NW260011", stage: "check_in", daysAgo: 9, customer_name: "Michael Becker" }),
   row({ number: "NW260009", stage: "inspect", daysAgo: 1, customer_name: "Owen Brooks", parked: true, slack_replies: 1 }),
   row({ number: "NW260003", stage: "supply", daysAgo: 5, customer_name: "James Whitfield", waiting_for_parts: true, parts_requested_at: "2026-10-18T12:00:00Z" }),
-  row({ number: "NW260016", stage: "repair", daysAgo: 8, customer_name: "Tyler McDonald" }),
-  row({ number: "NW260002", stage: "test", daysAgo: 4, customer_name: "Maria Lopez", tests_passed: 3 }),
-  row({ number: "NW260004", stage: "test", daysAgo: 3, customer_name: "Adam Ferguson", priority: true, tests_left: ["time", "water", "looks"] }),
+  row({ number: "NW260016", stage: "repair", daysAgo: 8, customer_name: "Tyler McDonald", tests_left: ["time", "water", "looks"] }),
+  row({ number: "NW260002", stage: "repair", daysAgo: 4, customer_name: "Maria Lopez", tests_passed: 2, tests_failed: 1 }),
+  row({ number: "NW260004", stage: "repair", daysAgo: 3, customer_name: "Adam Ferguson", priority: true, tests_passed: 1, tests_left: ["water", "looks"] }),
   row({ number: "NW260005", stage: "payment", daysAgo: 12, customer_name: "Sarah Chen", needs_payment: true, payment_amount: 180, invoice_sent_at: "2026-10-11T12:00:00Z", invoice_status: "open", invoice_due_at: "2026-10-18T12:00:00Z", awaiting_payment: true }),
   row({ number: "NW260006", stage: "ship", daysAgo: 1, customer_name: "Leo Park", ship_ready: true }),
   row({ number: "NW260001", stage: "check_in", daysAgo: 20, customer_name: "Old Timer" }),
@@ -62,9 +63,9 @@ describe("nextAction", () => {
       "I have the watch",
       "Open ticket",
       "Parts received?",
-      "Mark repaired",
-      "Tests passed",
-      "Run Timekeeping check",
+      "Repair",
+      "Repair complete",
+      "Run Water check",
       "Payment received",
       "Shipped",
     ]);
@@ -82,8 +83,15 @@ describe("buildBench", () => {
   });
 
   it("pins Parked first, then attention, then the steps in order", () => {
-    expect(bench.groups.map((g) => `${g.key}:${g.count}`)).toEqual(["parked:2", "attention:1", "check_in:1", "repair:1", "test:2", "payment:1", "ship:1"]);
+    expect(bench.groups.map((g) => `${g.key}:${g.count}`)).toEqual(["parked:2", "attention:1", "check_in:1", "repair:3", "payment:1", "ship:1"]);
     expect(bench.groups[0].tickets.map((t) => t.number)).toEqual(["NW260003", "NW260009"]);
+  });
+
+  it("shows how far the checks are on Repair & test, fails included", () => {
+    const by = Object.fromEntries(bench.groups.flatMap((g) => g.tickets).map((t) => [t.number, t.progress]));
+    expect(by.NW260016).toBeNull();
+    expect(by.NW260002).toBe("3 of 3 · 1 failed");
+    expect(by.NW260004).toBe("1 of 3");
   });
 
   it("tags parked and payment rows", () => {

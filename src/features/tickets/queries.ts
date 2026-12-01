@@ -5,7 +5,7 @@ import type { BenchRow } from "./bench";
 
 /**
  * Every open (or closed) ticket in the workspace from the board view, plus
- * which checks are still to run on tickets at Test. RLS trims the rows.
+ * which checks are still to run on tickets at Repair & test. RLS trims the rows.
  */
 export async function listBench(workspaceId: string, view: "open" | "closed"): Promise<BenchRow[]> {
   const supabase = await createClient();
@@ -15,17 +15,12 @@ export async function listBench(workspaceId: string, view: "open" | "closed"): P
   if (error) throw error;
   const rows = data ?? [];
 
-  const testIds = rows.filter((r) => r.stage === "test").map((r) => r.id!);
+  const testIds = rows.filter((r) => r.stage === "repair").map((r) => r.id!);
   const { data: tests } = testIds.length
-    ? await supabase.from("ticket_tests").select("ticket_id, attempt, kind, result").in("ticket_id", testIds)
-    : { data: [] as { ticket_id: string; attempt: number; kind: string; result: string }[] };
-  const attemptBy = new Map(rows.map((r) => [r.id!, r.test_attempt ?? 1]));
-  const passedBy = new Map<string, Set<string>>();
-  for (const t of tests ?? []) {
-    if (t.result === "pass" && t.attempt === (attemptBy.get(t.ticket_id) ?? 1)) {
-      passedBy.set(t.ticket_id, new Set([...(passedBy.get(t.ticket_id) ?? []), t.kind]));
-    }
-  }
+    ? await supabase.from("ticket_tests").select("ticket_id, kind").in("ticket_id", testIds)
+    : { data: [] as { ticket_id: string; kind: string }[] };
+  const checkedBy = new Map<string, Set<string>>();
+  for (const t of tests ?? []) checkedBy.set(t.ticket_id, new Set([...(checkedBy.get(t.ticket_id) ?? []), t.kind]));
 
   return rows.map((r) => ({
     id: r.id!,
@@ -52,13 +47,14 @@ export async function listBench(workspaceId: string, view: "open" | "closed"): P
     parts_list: r.parts_list,
     awaiting_payment: !!r.awaiting_payment,
     tests_passed: r.tests_passed ?? 0,
+    tests_failed: r.tests_failed ?? 0,
     ship_ready: !!r.ship_ready,
     outcome: r.outcome,
     shipped_by: r.shipped_by,
     received_at: r.received_at,
     slack_replies: r.slack_replies,
     bench_photo_path: r.bench_photo_path,
-    tests_left: r.stage === "test" ? (TEST_KINDS.filter((k) => !(passedBy.get(r.id!) ?? new Set()).has(k)) as TestKind[]) : [],
+    tests_left: r.stage === "repair" ? (TEST_KINDS.filter((k) => !(checkedBy.get(r.id!) ?? new Set()).has(k)) as TestKind[]) : [],
   }));
 }
 

@@ -33,13 +33,14 @@ export type BenchRow = {
   parts_list: string | null;
   awaiting_payment: boolean;
   tests_passed: number;
+  tests_failed: number;
   ship_ready: boolean;
   outcome: string | null;
   shipped_by: string | null;
   received_at: string | null;
   slack_replies: number | null;
   bench_photo_path: string | null;
-  /** Test kinds without a pass in the current attempt. Empty outside Test. */
+  /** Checks with no result yet. Empty outside Repair & test. */
   tests_left: TestKind[];
 };
 
@@ -66,7 +67,7 @@ export type BenchTicket = BenchRow & {
   needsMe: boolean;
   attention: boolean;
   next: NextAction;
-  /** "3 of 3" on Test; the progress fragment after the step name. */
+  /** "2 of 3" checks on Repair & test; the progress fragment after the step name. */
   progress: string | null;
   /** The row's amber / coral / gold tag line, if any. */
   tag: { text: string; tone: "amber" | "coral" | "gold" } | null;
@@ -102,9 +103,9 @@ export function nextAction(t: BenchRow): NextAction {
     case "supply":
       return t.waiting_for_parts ? { label: "Parts received?" } : { label: "Sort parts" };
     case "repair":
-      return { label: "Mark repaired" };
-    case "test":
-      return t.tests_left[0] ? { label: `Run ${TEST_LABELS[t.tests_left[0]].split(" ")[0]} check` } : { label: "Tests passed", emphasis: true };
+      // Nothing checked yet means the work itself is still open; then one check at a time.
+      if (!t.tests_left.length) return { label: "Repair complete", emphasis: true };
+      return t.tests_passed + t.tests_failed === 0 ? { label: "Repair" } : { label: `Run ${TEST_LABELS[t.tests_left[0]].split(" ")[0]} check` };
     case "payment":
       return { label: "Payment received" };
     case "ship":
@@ -115,8 +116,9 @@ export function nextAction(t: BenchRow): NextAction {
 }
 
 export function progressLabel(t: BenchRow): string | null {
-  if (t.stage === "test") return `${t.tests_passed} of 3`;
-  return null;
+  const done = t.tests_passed + t.tests_failed;
+  if (t.stage !== "repair" || !done) return null;
+  return [`${done} of 3`, t.tests_failed ? `${t.tests_failed} failed` : null].filter(Boolean).join(" · ");
 }
 
 export function rowTag(t: BenchRow, now: Date): BenchTicket["tag"] {

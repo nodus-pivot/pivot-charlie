@@ -102,16 +102,16 @@ emit("on conflict (user_id, role, workspace_id, brand_id) do nothing;")
 emit()
 
 # ------------------------------------------------------------------ tickets
-STAGES = ["check_in", "inspect", "supply", "repair", "test", "payment", "ship"]
+STAGES = ["check_in", "inspect", "supply", "repair", "payment", "ship"]
 
 
 def addr(line1, city, state, zip_):
     return {"line1": line1, "city": city, "state": state, "postal_code": zip_, "country": "US"}
 
 
-def step(answer=None, notes=None, done=None, by=None, skipped=False):
-    """One ticket_steps row. `done` is days ago."""
-    return dict(answer=answer, notes=notes, done=done, by=by, skipped=skipped)
+def step(answer=None, notes=None, done=None, by=None, skipped=False, test_notes=None):
+    """One ticket_steps row. `done` is days ago. `test_notes` (Repair & test only) lands on tickets.test_notes."""
+    return dict(answer=answer, notes=notes, done=done, by=by, skipped=skipped, test_notes=test_notes)
 
 
 def slack(kind, ago, body, replies=0, last_reply=None, by=None):
@@ -136,7 +136,7 @@ def shipped_email(t, ago, tracking):
 
 # Each ticket: intake data, the current stage, one entry per step, and the
 # messages, tests and comments around them. Days are "ago".
-PASS3 = lambda ago, attempt=1: [(attempt, k, "pass", ago, None) for k in ("time", "water", "looks")]  # noqa: E731
+PASS3 = lambda ago: [(k, "pass", ago) for k in ("time", "water", "looks")]  # noqa: E731
 
 TICKETS: list[dict] = [
     # ---------------------------------------------------------- Check in (3)
@@ -175,7 +175,7 @@ TICKETS: list[dict] = [
                          replies=2, last_reply="Dial ships Thursday", by=WES)],
          photos=[("customer", "seed.jpg")]),
 
-    # ---------------------------------------------------------- Repair (1)
+    # ---------------------------------------------------------- Repair & test (3)
     dict(n=16, name="Tyler McDonald", email="pengcheng95+demo16@gmail.com", watch="Avalon II", stage="repair", age=12, coverage="warranty",
          serial="402390", issue="Winding feels gritty and the date doesn't change at midnight.",
          ship_to=addr("77 Grand Ave", "Los Angeles", "CA", "90013"),
@@ -184,25 +184,22 @@ TICKETS: list[dict] = [
                 "supply": step(True, done=8, by=RANE),
                 "repair": step(None, "Movement out, keyless works cleaned and oiled.")}),
 
-    # ---------------------------------------------------------- Test (2)
-    dict(n=2, name="Maria Lopez", email="pengcheng95+demo02@gmail.com", watch="Avalon II", stage="test", age=20, source="sheet",
+    dict(n=2, name="Maria Lopez", email="pengcheng95+demo02@gmail.com", watch="Avalon II", stage="repair", age=20, source="sheet",
          claim="4f2d1be2d8891b77", serial="402376", issue="Second hand stutters and the watch loses about two minutes a day.",
          ship_to=addr("504 2nd St", "Liverpool", "NY", "13088"),
          steps={"check_in": step(True, done=19, by=REP),
                 "inspect": step(True, "Low amplitude, 190°. Mainspring tired and gaskets hardened.", done=15, by=RANE),
                 "supply": step(True, done=15, by=RANE),
-                "repair": step(True, "Movement regulated, mainspring and gaskets replaced.", done=4, by=RANE),
-                "test": step(None, "+3 s/d dial up, amplitude 275°. 100 m pass.")},
+                "repair": step(None, "Movement regulated, mainspring and gaskets replaced.", test_notes="+3 s/d dial up, amplitude 275°. 100 m pass.")},
          tests=PASS3(1)),
-    dict(n=4, name="Adam Ferguson", email="pengcheng95+demo04@gmail.com", phone="(213) 555-0144", watch="Contrail GMT", stage="test", age=12,
+    dict(n=4, name="Adam Ferguson", email="pengcheng95+demo04@gmail.com", phone="(213) 555-0144", watch="Contrail GMT", stage="repair", age=12,
          priority=True, coverage="warranty", serial="504004",
          issue="Bezel doesn't click and rotates freely. Deep scratch on the case at 4 o'clock.",
          ship_to=addr("77 Grand Ave", "Los Angeles", "CA", "90013"),
          steps={"check_in": step(True, done=12, by=REP),
                 "inspect": step(True, "Bezel click spring broken, insert cracked at 4. Case scratch is deeper than it looked at intake; polishing, not replacing.", done=10, by=RANE),
                 "supply": step(False, "1× Bezel click spring\n1× Bezel insert, Contrail GMT (ceramic)", done=4, by=RANE),
-                "repair": step(True, "Click spring and bezel insert replaced. Case polished at 4.", done=3, by=RANE),
-                "test": step(None, None)},
+                "repair": step(None, "Click spring and bezel insert replaced. Case polished at 4.")},
          messages=[slack("parts_needed", 7,
                          "Parts needed · NW260004 · Contrail GMT · Adam Ferguson\n1× Bezel click spring\n1× Bezel insert, Contrail GMT (ceramic)\nInspection: Bezel click spring broken, insert cracked at 4.",
                          replies=1, last_reply="Both in the Monday shipment.")],
@@ -217,8 +214,7 @@ TICKETS: list[dict] = [
          steps={"check_in": step(True, done=30, by=REP),
                 "inspect": step(True, "Gritty crown, −2 min/day. Gaskets hardened, movement needs regulation.", done=29, by=RANE),
                 "supply": step(True, done=28, by=RANE),
-                "repair": step(True, "Gaskets replaced, movement regulated.", done=22, by=RANE),
-                "test": step(True, "Timekeeping, water resistance, visual all pass.", done=12, by=RANE),
+                "repair": step(True, "Gaskets replaced, movement regulated.", done=12, by=RANE, test_notes="Timekeeping, water resistance, visual all pass."),
                 "payment": step(None)},
          tests=PASS3(12)),
 
@@ -229,8 +225,7 @@ TICKETS: list[dict] = [
          steps={"check_in": step(True, done=20, by=REP),
                 "inspect": step(True, "Cracked bezel insert. Case and crystal fine.", done=19, by=RANE),
                 "supply": step(True, done=19, by=RANE),
-                "repair": step(True, "Bezel insert replaced.", done=11, by=RANE),
-                "test": step(True, "All pass.", done=1, by=RANE),
+                "repair": step(True, "Bezel insert replaced.", done=1, by=RANE, test_notes="All pass."),
                 "payment": step(skipped=True, done=1, by=RANE)},
          tests=PASS3(1),
          ship=dict(carrier="USPS Priority", tracking="9405 5118 9922 0310 4471 02")),
@@ -242,12 +237,11 @@ TICKETS: list[dict] = [
          steps={"check_in": step(True, done=59, by=REP),
                 "inspect": step(True, "Clasp spring bar bent, clasp worn.", done=58, by=RANE),
                 "supply": step(True, done=58, by=RANE),
-                "repair": step(True, "Clasp replaced.", done=51, by=RANE),
-                "test": step(True, "All pass on the second attempt.", done=49, by=RANE),
+                "repair": step(True, "Clasp replaced.", done=49, by=RANE, test_notes="All pass on the second attempt."),
                 "payment": step(skipped=True, done=49, by=RANE),
                 "ship": step(done=47, by=RANE)},
-         tests=[(1, "time", "pass", 50, None), (1, "water", "pass", 50, None), (1, "looks", "fail", 50, "Smudge under the crystal")] + PASS3(49, 2),
-         sent_back=50,
+         tests=PASS3(49),
+         comments=[(RANE, 50, "Looks check failed: smudge under the crystal. Cleaned and checked again.")],
          ship=dict(carrier="USPS", tracking="9400 1108 4007 2231 0001"),
          photos=[("bench", "seed.jpg")]),
     dict(n=8, name="Priya Nair", email="pengcheng95+demo08@gmail.com", watch="Contrail GMT", stage="closed", age=55, coverage="paid",
@@ -257,8 +251,7 @@ TICKETS: list[dict] = [
          steps={"check_in": step(True, done=55, by=REP),
                 "inspect": step(True, "Crystal chipped at 2, gasket intact.", done=54, by=RANE),
                 "supply": step(True, done=54, by=RANE),
-                "repair": step(True, "Crystal replaced, pressure tested.", done=48, by=RANE),
-                "test": step(True, "All pass.", done=47, by=RANE),
+                "repair": step(True, "Crystal replaced, pressure tested.", done=47, by=RANE, test_notes="All pass."),
                 "payment": step(True, done=45, by=REP),
                 "ship": step(done=44, by=RANE)},
          tests=PASS3(47),
@@ -270,7 +263,6 @@ TICKETS: list[dict] = [
                 "inspect": step(False, "Ran 72 h on the winder and on the wrist, no stop. Power reserve 41 h. Customer likely under-winding.", done=42, by=RANE),
                 "supply": step(skipped=True, done=42, by=RANE),
                 "repair": step(skipped=True, done=42, by=RANE),
-                "test": step(skipped=True, done=42, by=RANE),
                 "payment": step(skipped=True, done=42, by=RANE),
                 "ship": step(done=41, by=RANE)},
          skipped=42,
@@ -284,8 +276,7 @@ TICKETS: list[dict] = [
          steps={"check_in": step(True, done=66, by=REP),
                 "inspect": step(True, "+58 s/d, magnetised.", done=65, by=RANE),
                 "supply": step(True, done=65, by=RANE),
-                "repair": step(True, "Demagnetised and regulated.", done=56, by=RANE),
-                "test": step(True, "All pass.", done=55, by=RANE),
+                "repair": step(True, "Demagnetised and regulated.", done=55, by=RANE, test_notes="All pass."),
                 "payment": step(skipped=True, done=55, by=RANE),
                 "ship": step(done=54, by=RANE)},
          tests=PASS3(55),
@@ -296,12 +287,11 @@ TICKETS: list[dict] = [
          steps={"check_in": step(True, done=74, by=REP),
                 "inspect": step(True, "Caseback gasket flattened. Crystal gasket fine.", done=73, by=RANE),
                 "supply": step(True, done=73, by=RANE),
-                "repair": step(True, "Gaskets replaced. Pressure retest after the first failed.", done=65, by=RANE),
-                "test": step(True, "Second pressure test clean to 100 m.", done=63, by=RANE),
+                "repair": step(True, "Gaskets replaced. Pressure retest after the first failed.", done=63, by=RANE, test_notes="Second pressure test clean to 100 m."),
                 "payment": step(skipped=True, done=63, by=RANE),
                 "ship": step(done=62, by=RANE)},
-         tests=[(1, "time", "pass", 66, None), (1, "water", "fail", 66, "Leak at the caseback on the first test")] + PASS3(63, 2),
-         sent_back=66,
+         tests=PASS3(63),
+         comments=[(RANE, 66, "Water resistance check failed: leak at the caseback on the first test. Regasketed and tested again.")],
          ship=dict(carrier="USPS", tracking="9400 1108 4007 2231 0010")),
     dict(n=1, name="Sam Whitaker", email="pengcheng95+demo01@gmail.com", watch="Sector Pilot", stage="closed", age=80, coverage="paid",
          needs_payment=True, payment_amount=120, invoice_sent=68,
@@ -310,8 +300,7 @@ TICKETS: list[dict] = [
          steps={"check_in": step(True, done=80, by=REP),
                 "inspect": step(True, "Bezel insert chipped at 12 and faded.", done=78, by=RANE),
                 "supply": step(True, done=78, by=RANE),
-                "repair": step(True, "Bezel insert replaced.", done=69, by=RANE),
-                "test": step(True, "All pass.", done=68, by=RANE),
+                "repair": step(True, "Bezel insert replaced.", done=68, by=RANE, test_notes="All pass."),
                 "payment": step(True, done=67, by=REP),
                 "ship": step(done=66, by=RANE)},
          tests=PASS3(68),
@@ -322,8 +311,7 @@ TICKETS: list[dict] = [
          steps={"check_in": step(True, done=89, by=REP),
                 "inspect": step(True, "Crown tube loose in the case.", done=88, by=RANE),
                 "supply": step(True, done=88, by=RANE),
-                "repair": step(True, "Crown tube replaced and pressure fitted.", done=77, by=RANE),
-                "test": step(True, "All pass.", done=76, by=RANE),
+                "repair": step(True, "Crown tube replaced and pressure fitted.", done=76, by=RANE, test_notes="All pass."),
                 "payment": step(skipped=True, done=76, by=RANE),
                 "ship": step(done=75, by=RANE)},
          tests=PASS3(76),
@@ -348,14 +336,13 @@ for t in TICKETS:
     ship_done = steps["ship"]["done"]
     closed_at = ship_done if stage == "closed" else None
     ship = t.get("ship", {})
-    test_attempt = max([a for a, *_ in t.get("tests", [])] + [1])
     last_touch = min([s["done"] for s in steps.values() if s["done"] is not None] + [age] + [m["ago"] for m in t.get("messages", [])])
 
     ticket_rows.append(
         f"  ({q(tid)}, {q(t['number'])}, {q(WS)}, {q(NODUS)}, {q(t['watch'])}, {q(stage)}, {q(t.get('source', 'by_hand'))}, {q(t.get('claim'))}, {q(REP)}, "
         f"{q(t['name'])}, {q(t['email'])}, {q(t.get('phone'))}, {q(t['ship_to'])}, {q(t.get('serial'))}, {q(t['issue'])}, {q(t.get('bench_note'))}, "
         f"{q(t.get('coverage'))}, {q(t.get('priority', False))}, {q(t.get('needs_payment', False))}, {q(t.get('payment_amount'))}, {q(t.get('return_to_everett', False))}, "
-        f"{test_attempt}, {q(ship.get('carrier'))}, {q(ship.get('tracking'))}, {days(closed_at)}, {days(age)}, {days(last_touch)})"
+        f"{q(steps['repair']['test_notes'])}, {q(ship.get('carrier'))}, {q(ship.get('tracking'))}, {days(closed_at)}, {days(age)}, {days(last_touch)})"
     )
 
     if t.get("invoice_sent") is not None:
@@ -381,18 +368,10 @@ for t in TICKETS:
         nxt = next((x for x in STAGES[i + 1:] if not steps[x]["skipped"]), "closed")
         if t.get("skipped") and s == "inspect":
             eid += 1
-            event_rows.append(f"  ({q(uid(eid))}, {q(tid)}, 'skipped', {q(st['by'])}, 'inspect', {q(nxt)}, 'Nothing wrong: skipped Supply, Repair and Test', {days(st['done'])}, null)")
+            event_rows.append(f"  ({q(uid(eid))}, {q(tid)}, 'skipped', {q(st['by'])}, 'inspect', {q(nxt)}, 'Nothing wrong: skipped Supply and Repair & test', {days(st['done'])}, null)")
         else:
             eid += 1
             event_rows.append(f"  ({q(uid(eid))}, {q(tid)}, 'stage_changed', {q(st['by'])}, {q(s)}, {q(nxt)}, null, {days(st['done'])}, null)")
-    if t.get("sent_back"):
-        fail = next(x for x in t["tests"] if x[2] == "fail")
-        eid += 1
-        event_rows.append(f"  ({q(uid(eid))}, {q(tid)}, 'sent_back', {q(RANE)}, 'test', 'repair', null, {days(t['sent_back'])}, null)")
-        eid += 1
-        event_rows.append(f"  ({q(uid(eid))}, {q(tid)}, 'comment', {q(RANE)}, null, null, {q(f'{fail[1].capitalize()} check failed: {fail[4]}. Back to Repair.')}, {days(t['sent_back'])}, null)")
-        eid += 1
-        event_rows.append(f"  ({q(uid(eid))}, {q(tid)}, 'stage_changed', {q(RANE)}, 'repair', 'test', null, {days(t['sent_back'] - 0.5)}, null)")
     for actor, when, body in t.get("comments", []):
         eid += 1
         event_rows.append(f"  ({q(uid(eid))}, {q(tid)}, 'comment', {q(actor)}, null, null, {q(body)}, {days(when)}, null)")
@@ -410,9 +389,9 @@ for t in TICKETS:
             f"{q(m.get('ts'))}, {m.get('replies', 0)}, {q(m.get('last_reply'))}, {days(m['ago'] - 0.1) if m.get('replies') else 'null'}, {q(m['by'])}, {days(m['ago'])})"
         )
 
-    for attempt, kind, result, ago, note in t.get("tests", []):
+    for kind, result, ago in t.get("tests", []):
         xid += 1
-        test_rows.append(f"  ({q(uid(xid))}, {q(tid)}, {attempt}, {q(kind)}, {q(result)}, {q(note)}, {q(RANE)}, {days(ago)})")
+        test_rows.append(f"  ({q(uid(xid))}, {q(tid)}, {q(kind)}, {q(result)}, {q(RANE)}, {days(ago)})")
 
     for i, (kind, file) in enumerate(t.get("photos", [])):
         pid += 1
@@ -423,7 +402,7 @@ emit("-- The bench from the handoff: ten open tickets across the steps plus seve
 emit("-- every run; tickets created through the app keep their own ids and are never touched.")
 emit(f"delete from tickets where id in ({', '.join(q(t) for t in ticket_ids)});")
 emit("alter table tickets disable trigger tickets_updated_at;")
-emit("insert into tickets (id, number, workspace_id, brand_id, watch, stage, source, claim_ref, created_by, customer_name, customer_email, customer_phone, ship_to, serial, issue, bench_note, coverage, priority, needs_payment, payment_amount, return_to_everett, test_attempt, ship_carrier, ship_tracking, closed_at, created_at, updated_at) values")
+emit("insert into tickets (id, number, workspace_id, brand_id, watch, stage, source, claim_ref, created_by, customer_name, customer_email, customer_phone, ship_to, serial, issue, bench_note, coverage, priority, needs_payment, payment_amount, return_to_everett, test_notes, ship_carrier, ship_tracking, closed_at, created_at, updated_at) values")
 emit(",\n".join(ticket_rows) + ";")
 emit("alter table tickets enable trigger tickets_updated_at;")
 emit()
@@ -441,7 +420,7 @@ emit("-- Stripe invoices: seeded ids start with in_seed and are never looked up 
 emit("insert into ticket_invoices (id, ticket_id, stripe_customer_id, stripe_invoice_id, hosted_url, amount, status, created_at, due_at, paid_at, checked_at, created_by) values")
 emit(",\n".join(invoice_rows) + ";")
 emit()
-emit("insert into ticket_tests (id, ticket_id, attempt, kind, result, note, created_by, created_at) values")
+emit("insert into ticket_tests (id, ticket_id, kind, result, created_by, created_at) values")
 emit(",\n".join(test_rows) + ";")
 emit()
 emit("-- Demo photos: the objects are uploaded by scripts/seed-photos.mjs; the paths are deterministic so a re-seed keeps them.")
