@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { messageId, parseSender, replyText, sameMailbox, senderLabel, ticketNumberIn } from "./reply";
+import { isCustomerReply, messageId, parseSender, replyText, sameMailbox, senderLabel, ticketNumberIn } from "./reply";
 
 describe("ticketNumberIn", () => {
   it("reads the ticket number from a reply's subject", () => {
@@ -58,5 +58,33 @@ describe("sender", () => {
     expect(sameMailbox("Dana+watch@gmail.com", "dana@gmail.com")).toBe(true);
     expect(sameMailbox("dana@gmail.com", "dan@gmail.com")).toBe(false);
     expect(sameMailbox(null, "dana@gmail.com")).toBe(false);
+  });
+});
+
+describe("isCustomerReply", () => {
+  const ticket = { created_at: "2026-12-01T04:59:21Z", customer_email: "dana@example.com" };
+  const mail = { ours: false, fromAddress: "dana@example.com", date: "2026-12-01T05:10:00Z" };
+  const mailbox = "service@nodus.example";
+
+  it("takes the customer's answer, from any address", () => {
+    expect(isCustomerReply(mail, ticket, mailbox)).toBe(true);
+    expect(isCustomerReply({ ...mail, fromAddress: "dana.work@example.org" }, ticket, mailbox)).toBe(true);
+  });
+
+  it("leaves the app's own email alone", () => {
+    expect(isCustomerReply({ ...mail, ours: true, fromAddress: mailbox }, ticket, mailbox)).toBe(false);
+  });
+
+  it("leaves mail older than the ticket alone: a deleted ticket's number can come round again", () => {
+    expect(isCustomerReply({ ...mail, date: "2026-12-01T03:00:00Z" }, ticket, mailbox)).toBe(false);
+  });
+
+  it("leaves the team's own writing from the mailbox alone", () => {
+    expect(isCustomerReply({ ...mail, fromAddress: mailbox }, ticket, mailbox)).toBe(false);
+  });
+
+  it("but a customer on the sending mailbox itself (a demo) still counts", () => {
+    const demo = { ...ticket, customer_email: "max+10@gmail.com" };
+    expect(isCustomerReply({ ...mail, fromAddress: "max@gmail.com" }, demo, "max@gmail.com")).toBe(true);
   });
 });

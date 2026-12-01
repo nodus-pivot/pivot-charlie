@@ -100,6 +100,12 @@ carries the same end state for a fresh reset.
   ticket number in its subject), strips the quoted history and stores it. `mail_sync` (service role only)
   remembers where it stopped. It runs behind the bench and ticket pages at most every two minutes, and
   when someone opens a ticket's emails. `MAIL_INBOX=off` turns the reading and the Reply-To off.
+- Same day, later: the reader also takes mail whose subject carries `Your Nodus repair` (the ticket
+  subject). Some mail apps answer the sender, not the Reply-To; Gmail does when the email came from its
+  own mailbox, which is every demo ticket (customer addresses are `+n` aliases of the sender). To keep
+  that from pulling in the wrong mail, every email the app sends carries an `X-Pivot-Mail` header and is
+  never stored as a reply, and `isCustomerReply` (`features/mail/reply.ts`) drops mail older than its
+  ticket (a deleted ticket's number is given out again) and mail the team wrote from the mailbox itself.
 - `ticket_board.unread_replies` counts replies nobody has opened; the bench tags the row "Customer replied"
   and the ticket page shows a strip. Opening the thread marks them read.
 - Anyone who can see a ticket can write to its customer (`sendCustomerEmail`), at any step. The only

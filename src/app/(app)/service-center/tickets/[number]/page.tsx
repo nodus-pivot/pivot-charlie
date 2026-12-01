@@ -48,8 +48,9 @@ export default async function TicketPage({ params, searchParams }: PageProps<"/s
   const t = detail.ticket;
   const canAct = canActOn(user.grants, t.stage, t.workspace_id, t.brand_id);
   // The step form keeps optimistic local state; remount it whenever the server data it started from changes.
-  // Free text saved on blur (step notes, test notes) is left out, or saving one box would reset the next one mid-typing.
-  const revision = [JSON.stringify({ ...t, test_notes: null, updated_at: null }), ...detail.steps.map((s) => `${s.answer}${s.done_at}`), detail.tests.map((x) => `${x.kind}${x.result}`).join(","), detail.messages.length, detail.events.length, detail.invoices.map((i) => `${i.id}${i.status}`).join(",")].join("|");
+  // Text saved on blur (step notes, test notes, carrier and tracking typed by hand) is left out, or saving one box would
+  // reset the next one mid-typing. A bought or voided label also rewrites the tracking, so the live label stands in for it.
+  const revision = [JSON.stringify({ ...t, test_notes: null, ship_carrier: null, ship_tracking: null, updated_at: null }), ...detail.steps.map((s) => `${s.answer}${s.done_at}`), detail.tests.map((x) => `${x.kind}${x.result}`).join(","), detail.messages.length, detail.events.length, detail.invoices.map((i) => `${i.id}${i.status}`).join(","), detail.labels.filter((l) => l.status === "active").map((l) => l.id).join(",")].join("|");
 
   let step: React.ReactNode = null;
   if (t.stage !== "closed") {

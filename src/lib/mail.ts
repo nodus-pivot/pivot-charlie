@@ -8,10 +8,14 @@ import nodemailer from "nodemailer";
  * record sent or failed on the ticket_messages row and carry on.
  *
  * Replies: ticket emails carry Reply-To <mailbox>+pivot@…, so a customer's
- * answer lands in the same mailbox under an address nothing else uses, and
- * lib/mail-inbox.ts reads only mail sent to that address. MAIL_INBOX=off
- * switches the reading (and the Reply-To) off.
+ * answer lands in the same mailbox under an address nothing else uses.
+ * lib/mail-inbox.ts reads mail sent to that address, and mail under a
+ * ticket's subject (some mail apps answer the sender, not the Reply-To).
+ * MAIL_INBOX=off switches the reading (and the Reply-To) off.
  */
+
+/** On every email this app sends, so the reader can tell its own mail from a person's when both sit in one mailbox. */
+export const SENT_BY_APP_HEADER = "X-Pivot-Mail";
 
 export type MailResult = { ok: true; id: string | null } | { ok: false; error: string };
 
@@ -64,6 +68,7 @@ export async function sendMail(msg: {
       replyTo: msg.replyTo,
       inReplyTo: msg.thread?.at(-1),
       references: msg.thread?.length ? msg.thread : undefined,
+      headers: { [SENT_BY_APP_HEADER]: "sent" },
       attachments: msg.attachments,
     });
     return { ok: true, id: info.messageId ?? null };

@@ -2,16 +2,19 @@ import "server-only";
 import { fetchReplies, type InboundMail } from "@/lib/mail-inbox";
 import { inboxEnabled, replyAddress } from "@/lib/mail";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { messageId, replyText, senderLabel, ticketNumberIn } from "./reply";
+import { isCustomerReply, messageId, replyText, sameMailbox, senderLabel, ticketNumberIn } from "./reply";
+import { THREAD_SUBJECT_PHRASE } from "./templates";
 
 /**
  * Brings customer replies onto their tickets. One pass: ask the mailbox for
- * mail to the +pivot address newer than the last one seen (lib/mail-inbox),
- * match each to a ticket, and store it as a `reply` row in ticket_messages.
+ * mail to the +pivot address or under the ticket subject, newer than the
+ * last one seen (lib/mail-inbox), match each to a ticket, and store it as
+ * a `reply` row in ticket_messages.
  *
  * A reply belongs to the ticket whose email it answers (In-Reply-To /
  * References against the stored Message-IDs); failing that, to the ticket
- * numbered in its subject. Anything else is left alone and never stored.
+ * numbered in its subject. Anything else is left alone and never stored,
+ * and so is the app's own mail and the team's (isCustomerReply).
  *
  * Runs with the service role: the mailbox belongs to the whole workspace,
  * not to whoever happened to open a page. Throttled through mail_sync so
@@ -41,12 +44,12 @@ export async function syncInbox(maxAgeMs: number = INBOX_TTL_MS): Promise<InboxS
     // Stamp first: a second page load in the same moment sees a fresh check and skips.
     await admin.from("mail_sync").upsert({ mailbox, checked_at: now.toISOString() });
 
-    const r = await fetchReplies({ uidValidity: state?.uid_validity ?? null, lastUid: state?.last_uid ?? 0 });
+    const r = await fetchReplies({ uidValidity: state?.uid_validity ?? null, lastUid: state?.last_uid ?? 0 }, { subject: THREAD_SUBJECT_PHRASE });
     if (!r.ok) {
       await admin.from("mail_sync").update({ error: r.error }).eq("mailbox", mailbox);
       return { status: "error", added: 0, error: r.error };
     }
-    const added = await store(admin, r.mails);
+    const added = await store(admin, r.mails, mailbox);
     await admin.from("mail_sync").update({ uid_validity: r.uidValidity, last_uid: r.lastUid, error: null }).eq("mailbox", mailbox);
     return { status: "ok", added };
   } catch (e) {
@@ -54,7 +57,7 @@ export async function syncInbox(maxAgeMs: number = INBOX_TTL_MS): Promise<InboxS
   }
 }
 
-async function store(admin: ReturnType<typeof createAdminClient>, mails: InboundMail[]): Promise<number> {
+async function store(admin: ReturnType<typeof createAdminClient>, mails: InboundMail[], mailbox: string): Promise<number> {
   const incoming = mails.map((m) => ({ ...m, id: messageId(m.messageId), answers: m.answers.map(messageId).filter((x): x is string => !!x) })).filter((m) => m.id);
   if (!incoming.length) return 0;
 
@@ -66,19 +69,23 @@ async function store(admin: ReturnType<typeof createAdminClient>, mails: Inbound
   const numbers = [...new Set(incoming.map((m) => ticketNumberIn(m.subject)).filter((x): x is string => !!x))];
   const { data: tickets } = numbers.length ? await admin.from("tickets").select("id, number").in("number", numbers) : { data: [] };
   const ticketNumbered = new Map((tickets ?? []).map((t) => [t.number, t.id]));
+  const candidates = [...new Set([...ticketOf.values(), ...ticketNumbered.values()])];
+  const { data: rows } = candidates.length ? await admin.from("tickets").select("id, created_at, customer_email").in("id", candidates) : { data: [] };
+  const ticketById = new Map((rows ?? []).map((t) => [t.id, t]));
 
   let added = 0;
   for (const m of incoming) {
     if (ticketOf.has(m.id!)) continue; // already stored, or an email we sent
     const answered = m.answers.find((a) => ticketOf.has(a));
     const ticketId = (answered && ticketOf.get(answered)) ?? ticketNumbered.get(ticketNumberIn(m.subject) ?? "");
-    if (!ticketId) continue;
+    const ticket = ticketId ? ticketById.get(ticketId) : undefined;
+    if (!ticketId || !ticket || !isCustomerReply(m, ticket, mailbox)) continue;
     const files = m.attachments.length ? `\n\n[${m.attachments.length} attachment${m.attachments.length === 1 ? "" : "s"}: ${m.attachments.join(", ")}. Open the email in Gmail to see ${m.attachments.length === 1 ? "it" : "them"}.]` : "";
     const { error } = await admin.from("ticket_messages").insert({
       ticket_id: ticketId,
       channel: "email",
       kind: "reply",
-      recipient: replyAddress(),
+      recipient: m.to.find((a) => sameMailbox(a, mailbox)) ?? replyAddress(),
       sender: senderLabel(m.fromName, m.fromAddress),
       subject: m.subject.slice(0, 300),
       body: `${replyText(m.text) || "(no text)"}${files}`,

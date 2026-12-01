@@ -87,6 +87,9 @@ export function StepForm(p: StepFormProps) {
   const [notice, setNotice] = useState<string | null>(null);
   const [acting, start] = useTransition();
   const [saving, save] = useTransition();
+  // Saves on blur never grey anything: the click that took focus out of the field is usually on a button, and a
+  // button disabled between the press and the release swallows that click. Actions still reach the server in order.
+  const [, saveOnBlur] = useTransition();
   const pending = acting || saving;
 
   const next = nextStage(p.stage, p.needsPayment);
@@ -130,7 +133,7 @@ export function StepForm(p: StepFormProps) {
 
   function blurNotes() {
     if (!p.canAct || notes === p.notes) return;
-    save(async () => {
+    saveOnBlur(async () => {
       const r = await setStepNotes(p.number, p.stage, notes);
       if (!r.ok) setError(r.error);
     });
@@ -160,7 +163,7 @@ export function StepForm(p: StepFormProps) {
 
   function blurTestNotes() {
     if (!p.canAct || testNotes === p.tests.notes) return;
-    save(async () => {
+    saveOnBlur(async () => {
       const r = await setTestNotes(p.number, testNotes);
       if (!r.ok) setError(r.error);
     });
@@ -312,7 +315,7 @@ export function StepForm(p: StepFormProps) {
           onAmount={setAmount}
           onAmountBlur={() => {
             if (!p.canAct || amount === (p.payment.amount?.toString() ?? "")) return;
-            save(async () => {
+            saveOnBlur(async () => {
               const r = await setPaymentAmount(p.number, amount ? Number(amount) : null);
               if (!r.ok) setError(r.error);
             });
@@ -344,8 +347,7 @@ export function StepForm(p: StepFormProps) {
           onVoidInvoice={() => run(() => voidInvoice(p.number))}
           paid={!!answer}
           onPaidToggle={() => { const v = !answer; setAnswer(v); run(() => setPaymentReceived(p.number, v)); }}
-          // Blur saves (memo, cost) must not grey the step: clicking Send blurs the field first, and a
-          // disabled button would swallow that click. Send saves the memo itself before calling Stripe.
+          // Send saves the memo itself before calling Stripe.
           disabled={!p.canAct || acting}
         />
       ) : null}
@@ -359,7 +361,13 @@ export function StepForm(p: StepFormProps) {
           onSaveAddress={async (a) => { const r = await updateShipTo(p.number, a); if (!r.ok) setError(r.error); else router.refresh(); return r.ok; }}
           fields={ship}
           onFields={setShip}
-          onFieldsBlur={() => p.canAct && (ship.carrier !== p.ship.carrier || ship.tracking !== p.ship.tracking) && run(() => saveShipping(p.number, ship))}
+          onFieldsBlur={() => {
+            if (!p.canAct || (ship.carrier === p.ship.carrier && ship.tracking === p.ship.tracking)) return;
+            saveOnBlur(async () => {
+              const r = await saveShipping(p.number, ship);
+              if (!r.ok) setError(r.error);
+            });
+          }}
           label={p.ship.label}
           voidedLabels={p.ship.voidedLabels}
           labelsReady={p.ship.labelsReady}

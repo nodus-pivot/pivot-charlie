@@ -66,7 +66,9 @@ export const EMAIL_KIND_LABELS: Record<EmailKind, string> = {
 export function threadSubject(d: { watch: string; number: string }): string {
   return `${THREAD_SUBJECT_START}${d.watch} · Ticket ${d.number}`;
 }
-const THREAD_SUBJECT_START = `Your ${BRAND.name} repair · `;
+/** The words every ticket email's subject opens with; the mailbox reader looks for them in replies. */
+export const THREAD_SUBJECT_PHRASE = `Your ${BRAND.name} repair`;
+const THREAD_SUBJECT_START = `${THREAD_SUBJECT_PHRASE} · `;
 
 /** Was this email sent under the ticket's shared subject (rather than one of the older per-email subjects)? */
 export function isThreadSubject(subject: string | null | undefined): boolean {

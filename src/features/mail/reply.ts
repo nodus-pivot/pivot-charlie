@@ -74,3 +74,20 @@ export function sameMailbox(a: string | null | undefined, b: string | null | und
   };
   return !!a && !!b && norm(a) === norm(b);
 }
+
+/**
+ * Is this mail, found in the sending mailbox under a ticket's subject or reply address, the customer writing in?
+ * Not when the app sent it, not when it is older than the ticket (a deleted ticket's number can be given out
+ * again), and not when it is the team writing from the mailbox itself rather than through the ticket. The one
+ * exception is a customer whose address is that same mailbox, as on a demo.
+ */
+export function isCustomerReply(
+  mail: { ours: boolean; fromAddress: string | null; date: string | null },
+  ticket: { created_at: string; customer_email: string | null },
+  mailbox: string,
+): boolean {
+  if (mail.ours) return false;
+  if (mail.date && new Date(mail.date).getTime() < new Date(ticket.created_at).getTime()) return false;
+  if (sameMailbox(mail.fromAddress, mailbox) && !sameMailbox(ticket.customer_email, mailbox)) return false;
+  return true;
+}
