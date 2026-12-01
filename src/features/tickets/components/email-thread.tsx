@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { ArrowCounterClockwise, ArrowSquareOut, ArrowsClockwise, CaretDown, CaretRight, EnvelopeSimple, PaperPlaneRight, X } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
+import { Modal } from "@/components/ui/modal";
 import { cn } from "@/lib/utils";
 import { openEmailThread, resendEmail, sendCustomerEmail } from "../actions";
 
@@ -20,7 +21,7 @@ export type ThreadItem = {
   id: string;
   /** auto = sent by a step; update = written by the team; reply = from the customer. */
   kind: "auto" | "update" | "reply";
-  /** "Testing passed" on an automatic email. */
+  /** "Test results" on an automatic email. */
   label: string;
   /** First name of whoever wrote it. */
   who: string;
@@ -56,7 +57,6 @@ const preview = (text: string, n = 96) => {
 
 export function EmailThread({ number, data }: { number: string; data: EmailThreadData }) {
   const router = useRouter();
-  const dialog = useRef<HTMLDialogElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
@@ -87,21 +87,6 @@ export function EmailThread({ number, data }: { number: string; data: EmailThrea
     setOpen(true);
     lookForReplies();
   }
-
-  useEffect(() => {
-    const d = dialog.current;
-    if (!d) return;
-    if (open && !d.open) {
-      d.showModal();
-      // showModal focuses the first button (Close); put focus on the thread so arrow keys scroll it.
-      scroller.current?.focus();
-    }
-    if (!open && d.open) d.close();
-    document.body.style.overflow = open ? "hidden" : "";
-    return () => {
-      document.body.style.overflow = "";
-    };
-  }, [open]);
 
   useEffect(() => {
     const onOpen = () => show();
@@ -157,82 +142,75 @@ export function EmailThread({ number, data }: { number: string; data: EmailThrea
         ) : null}
       </div>
 
-      <dialog
-        ref={dialog}
-        aria-labelledby="email-thread-title"
-        onClose={() => setOpen(false)}
-        onClick={(e) => { if (e.target === e.currentTarget) setOpen(false); }}
-        className="m-auto h-dvh max-h-none w-full max-w-none border-0 bg-ground p-0 text-ink backdrop:bg-[#060c12]/75 sm:h-[min(860px,92dvh)] sm:max-w-[720px] sm:rounded-xs sm:border sm:border-border-strong"
-      >
-        {open ? (
-          <div className="flex h-full flex-col">
-            <header className="flex items-start gap-4 border-b border-rule px-5 pb-4 pt-5 sm:px-7">
-              <div className="flex min-w-0 flex-1 flex-col gap-1">
-                <span className="text-[11px] uppercase tracking-label text-gold">Emails · {number}</span>
-                <h2 id="email-thread-title" className="truncate font-display text-[28px] leading-none font-semibold tracking-[-0.02em] text-ink">{data.customer}</h2>
-                <span className="truncate text-[13px] text-ink-3">{data.email ?? "No email address on the ticket"}</span>
-              </div>
-              {data.replies ? (
-                <button type="button" onClick={lookForReplies} disabled={checking} className="mt-1 inline-flex shrink-0 items-center gap-1.5 text-[13px] text-ink-2 transition-colors hover:text-ink disabled:opacity-60">
-                  <ArrowsClockwise size={14} className={cn(checking && "animate-spin")} aria-hidden /> {checking ? "Checking…" : "Check for replies"}
-                </button>
-              ) : null}
-              <button type="button" onClick={() => setOpen(false)} aria-label="Close" className="-mr-1.5 mt-0.5 shrink-0 p-1.5 text-ink-2 transition-colors hover:text-ink">
-                <X size={18} aria-hidden />
-              </button>
-            </header>
-
-            <div ref={scroller} tabIndex={-1} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-5 outline-none sm:px-7">
-              {items.length === 0 ? (
-                <p className="m-auto max-w-[380px] text-center text-sm leading-relaxed text-ink-3">
-                  No emails on this ticket yet. The automatic ones go out when a step is finished: watch received, testing passed, payment request, shipped. Anything you write below starts the same thread.
-                </p>
-              ) : null}
-              {items.map((item, i) => (
-                <div key={item.id} className="flex flex-col gap-4">
-                  {i === 0 || items[i - 1].day !== item.day ? (
-                    <div className="flex items-center gap-3 text-[11px] uppercase tracking-label text-ink-3">
-                      <span className="h-px flex-1 bg-rule" /> {item.day} <span className="h-px flex-1 bg-rule" />
-                    </div>
-                  ) : null}
-                  <Message number={number} item={item} isNew={item.kind === "reply" && (fresh.includes(item.id) || (!!before && !before.includes(item.id)))} customer={first} />
-                </div>
-              ))}
+      {/* Focus goes to the thread, so the arrow keys scroll it. */}
+      <Modal open={open} onClose={() => setOpen(false)} labelledBy="email-thread-title" focus={scroller} className="sm:h-[min(860px,92dvh)] sm:max-w-[720px]">
+        <div className="flex h-full flex-col">
+          <header className="flex items-start gap-4 border-b border-rule px-5 pb-4 pt-5 sm:px-7">
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <span className="text-[11px] uppercase tracking-label text-gold">Emails · {number}</span>
+              <h2 id="email-thread-title" className="truncate font-display text-[28px] leading-none font-semibold tracking-[-0.02em] text-ink">{data.customer}</h2>
+              <span className="truncate text-[13px] text-ink-3">{data.email ?? "No email address on the ticket"}</span>
             </div>
+            {data.replies ? (
+              <button type="button" onClick={lookForReplies} disabled={checking} className="mt-1 inline-flex shrink-0 items-center gap-1.5 text-[13px] text-ink-2 transition-colors hover:text-ink disabled:opacity-60">
+                <ArrowsClockwise size={14} className={cn(checking && "animate-spin")} aria-hidden /> {checking ? "Checking…" : "Check for replies"}
+              </button>
+            ) : null}
+            <button type="button" onClick={() => setOpen(false)} aria-label="Close" className="-mr-1.5 mt-0.5 shrink-0 p-1.5 text-ink-2 transition-colors hover:text-ink">
+              <X size={18} aria-hidden />
+            </button>
+          </header>
 
-            <form className="flex flex-col gap-2.5 border-t border-rule bg-panel px-5 pb-5 pt-4 sm:px-7" onSubmit={(e) => { e.preventDefault(); submit(); }}>
-              {data.email ? (
-                <>
-                  <label htmlFor="email-thread-draft" className="text-[11px] uppercase tracking-label text-ink-3">
-                    Write to {first} · <span className="normal-case tracking-normal">{data.email}</span>
-                  </label>
-                  <textarea
-                    id="email-thread-draft"
-                    value={draft}
-                    onChange={(e) => setDraft(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit(); } }}
-                    disabled={sending}
-                    rows={4}
-                    maxLength={5000}
-                    placeholder={`Your message. It opens with “Hi ${first},” and is signed with your name.`}
-                    className="max-h-[38dvh] min-h-[104px] w-full resize-y rounded-xs border border-border-strong bg-ground px-3.5 py-3 text-[15px] leading-[1.6] text-ink outline-none placeholder:text-ink-3 focus:border-gold focus-visible:outline-none"
-                  />
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                    <span role="status" className={cn("min-w-0 flex-1 text-[13px]", note ? (note.tone === "bad" ? "text-coral" : note.tone === "warn" ? "text-amber" : "text-green") : "text-ink-3")}>
-                      {note?.text ?? (data.sending ? "Goes out in the same email thread as the ones above." : "Sending is switched off on this server: this will be saved on the ticket, not sent.")}
-                    </span>
-                    <Button type="submit" variant="primary" disabled={sending || !draft.trim()} className="shrink-0">
-                      {sending ? "Sending…" : "Send email"} <PaperPlaneRight size={14} aria-hidden />
-                    </Button>
+          <div ref={scroller} tabIndex={-1} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-5 outline-none sm:px-7">
+            {items.length === 0 ? (
+              <p className="m-auto max-w-[380px] text-center text-sm leading-relaxed text-ink-3">
+                No emails on this ticket yet. The automatic ones go out when a step is finished: watch received, test results, payment request, shipped. Anything you write below starts the same thread.
+              </p>
+            ) : null}
+            {items.map((item, i) => (
+              <div key={item.id} className="flex flex-col gap-4">
+                {i === 0 || items[i - 1].day !== item.day ? (
+                  <div className="flex items-center gap-3 text-[11px] uppercase tracking-label text-ink-3">
+                    <span className="h-px flex-1 bg-rule" /> {item.day} <span className="h-px flex-1 bg-rule" />
                   </div>
-                </>
-              ) : (
-                <p className="text-[13px] text-ink-3">This ticket has no email address for the customer. Add one under Email to write to them.</p>
-              )}
-            </form>
+                ) : null}
+                <Message number={number} item={item} isNew={item.kind === "reply" && (fresh.includes(item.id) || (!!before && !before.includes(item.id)))} customer={first} />
+              </div>
+            ))}
           </div>
-        ) : null}
-      </dialog>
+
+          <form className="flex flex-col gap-2.5 border-t border-rule bg-panel px-5 pb-5 pt-4 sm:px-7" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+            {data.email ? (
+              <>
+                <label htmlFor="email-thread-draft" className="text-[11px] uppercase tracking-label text-ink-3">
+                  Write to {first} · <span className="normal-case tracking-normal">{data.email}</span>
+                </label>
+                <textarea
+                  id="email-thread-draft"
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit(); } }}
+                  disabled={sending}
+                  rows={4}
+                  maxLength={5000}
+                  placeholder={`Your message. It opens with “Hi ${first},” and is signed with your name.`}
+                  className="max-h-[38dvh] min-h-[104px] w-full resize-y rounded-xs border border-border-strong bg-ground px-3.5 py-3 text-[15px] leading-[1.6] text-ink outline-none placeholder:text-ink-3 focus:border-gold focus-visible:outline-none"
+                />
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                  <span role="status" className={cn("min-w-0 flex-1 text-[13px]", note ? (note.tone === "bad" ? "text-coral" : note.tone === "warn" ? "text-amber" : "text-green") : "text-ink-3")}>
+                    {note?.text ?? (data.sending ? "Goes out in the same email thread as the ones above." : "Sending is switched off on this server: this will be saved on the ticket, not sent.")}
+                  </span>
+                  <Button type="submit" variant="primary" disabled={sending || !draft.trim()} className="shrink-0">
+                    {sending ? "Sending…" : "Send email"} <PaperPlaneRight size={14} aria-hidden />
+                  </Button>
+                </div>
+              </>
+            ) : (
+              <p className="text-[13px] text-ink-3">This ticket has no email address for the customer. Add one under Email to write to them.</p>
+            )}
+          </form>
+        </div>
+      </Modal>
     </>
   );
 }

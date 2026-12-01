@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getCurrentUser } from "@/features/auth/queries";
-import { STEPS, TEST_KINDS, canActOn, isAdminOf, type Step, type TestKind, type TestResult } from "@/features/pipeline";
+import { STEPS, TEST_KINDS, TEST_LABELS, canActOn, isAdminOf, type Step, type TestKind, type TestResult } from "@/features/pipeline";
 import { createClient } from "@/lib/supabase/server";
 import { drainQuietly } from "@/features/intake/writebacks";
 import { countryField } from "@/features/intake/schema";
@@ -187,8 +187,8 @@ export async function setPartsReceived(ticketNumber: string, received: boolean):
 
 /**
  * Forward one step. The database enforces the gate. Three steps send their
- * customer email on the way out: Check in, Repair & test (only when every
- * check passed: "Testing passed" must be true) and Ship.
+ * customer email on the way out: Check in, Repair & test (the three test
+ * results, pass or fail) and Ship.
  */
 export async function advanceTicket(ticketNumber: string, opts: { override?: boolean } = {}): Promise<ActionResult> {
   const t = await load(ticketNumber);
@@ -197,10 +197,7 @@ export async function advanceTicket(ticketNumber: string, opts: { override?: boo
   const { error } = await t.supabase.rpc("advance", { p_ticket: t.id, p_override: !!opts.override });
   if (error) return { ok: false, error: message(error) };
   if (from === "check_in") await emailTicket(t, "received");
-  if (from === "repair") {
-    const { data: repair } = await t.supabase.from("ticket_steps").select("answer").eq("ticket_id", t.id).eq("stage", "repair").maybeSingle();
-    if (repair?.answer) await emailTicket(t, "tested");
-  }
+  if (from === "repair") await emailTicket(t, "tested");
   if (from === "ship") await emailTicket(t, "shipped");
   await drainQuietly(t.id);
   refresh(ticketNumber);
@@ -248,9 +245,10 @@ export async function reopenTicket(ticketNumber: string): Promise<ActionResult> 
 
 /** Everything the customer emails can mention, read fresh from the ticket. */
 async function emailData(t: Loaded, extra?: { url: string; amount: number; dueAt: string }): Promise<{ to: string; data: TicketEmailData } | null> {
-  const [{ data: ticket }, { data: paymentStep }] = await Promise.all([
+  const [{ data: ticket }, { data: paymentStep }, { data: tests }] = await Promise.all([
     t.supabase.from("tickets").select("customer_name, customer_email, watch, issue, ship_tracking, ship_carrier, needs_payment, payment_amount").eq("id", t.id).single(),
     t.supabase.from("ticket_steps").select("notes").eq("ticket_id", t.id).eq("stage", "payment").maybeSingle(),
+    t.supabase.from("ticket_tests").select("kind, result").eq("ticket_id", t.id),
   ]);
   if (!ticket?.customer_email) return null;
   return {
@@ -267,16 +265,23 @@ async function emailData(t: Loaded, extra?: { url: string; amount: number; dueAt
       carrier: ticket.ship_carrier,
       tracking: ticket.ship_tracking,
       needsPayment: ticket.needs_payment,
+      tests: TEST_KINDS.flatMap((k) => {
+        const r = tests?.find((x) => x.kind === k)?.result;
+        return r ? [{ label: TEST_LABELS[k], result: r }] : [];
+      }),
       statusUrl: statusUrl(),
     },
   };
 }
 
-/** Received, tested and shipped go once per ticket; every invoice gets its own email. */
+/**
+ * Received and shipped go once per ticket; every invoice gets its own email. The test results go again only when
+ * they changed: a ticket sent back to Repair & test and moved on untouched does not email the customer twice.
+ */
 async function emailTicket(t: Loaded, kind: EmailKind, extra?: { url: string; amount: number; dueAt: string }) {
   const e = await emailData(t, extra);
   if (!e) return;
-  await sendTicketEmail(t.supabase, t.id, kind, e.to, e.data, t.userId, { oncePerTicket: kind !== "invoice" });
+  await sendTicketEmail(t.supabase, t.id, kind, e.to, e.data, t.userId, { oncePerTicket: kind === "received" || kind === "shipped", unlessUnchanged: kind === "tested" });
 }
 
 /**

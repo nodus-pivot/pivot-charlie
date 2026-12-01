@@ -1,6 +1,6 @@
 /**
  * The customer emails, rendered from a ticket snapshot: the four automatic
- * ones (received, tested, invoice, shipped) and `update`, a message someone
+ * ones (received, tested = the three test results, invoice, shipped) and `update`, a message someone
  * on the team wrote. Every email on a ticket carries the same subject, so
  * mail apps keep them in one conversation; what each one says is in its
  * headline. Pure: no
@@ -29,6 +29,8 @@ export type TicketEmailData = {
   tracking?: string | null;
   /** On a paid repair the testing email says a payment request follows. */
   needsPayment?: boolean;
+  /** tested: the three checks from Repair & test, in bench order. Nothing else from the step is sent. */
+  tests?: { label: string; result: "pass" | "fail" }[];
   /** `update` only: the words the team member wrote, and who signs them. */
   message?: string | null;
   senderName?: string | null;
@@ -56,7 +58,7 @@ export const INLINE_IMAGES = [
 
 export const EMAIL_KIND_LABELS: Record<EmailKind, string> = {
   received: "Arrived",
-  tested: "Testing passed",
+  tested: "Test results",
   invoice: "Payment request",
   shipped: "Shipped",
   update: "Message",
@@ -110,18 +112,25 @@ export function renderTicketEmail(kind: EmailKind, d: TicketEmailData): Rendered
         close: "You will hear from us with an update as your watch moves through the process. If you have any questions in the meantime, reply directly to this email.",
         statusUrl: d.statusUrl,
       });
-    case "tested":
+    case "tested": {
+      const tests = d.tests ?? [];
+      const allPassed = tests.every((x) => x.result === "pass");
+      const next = d.needsPayment
+        ? "A payment request for the repair follows in a separate email; once it’s paid we’ll ship right away and send your tracking information."
+        : "We’ll be in touch shortly with your tracking information once it ships.";
       return build({
         subject: threadSubject(d),
         number: d.number,
-        headline: `Testing passed — your ${d.watch} will be sent home soon.`,
+        headline: allPassed ? `Testing passed — your ${d.watch} will be sent home soon.` : `Repair and testing are complete on your ${d.watch}.`,
         greeting: `Hi ${first},`,
-        lead: [`The repair and testing on your `, b(d.watch), ` are complete, and it’s ready to make its way back to you.`],
-        close: d.needsPayment
-          ? "A payment request for the repair follows in a separate email; once it’s paid we’ll ship right away and send your tracking information. If you have any questions in the meantime, just reply to this email."
-          : "We’ll be in touch shortly with your tracking information once it ships. If you have any questions in the meantime, just reply to this email.",
+        lead: allPassed
+          ? [`The repair and testing on your `, b(d.watch), ` are complete, and it’s ready to make its way back to you.`]
+          : [`The repair and testing on your `, b(d.watch), ` are complete. It did not pass every check; the results are below.`],
+        box: tests.length ? { label: "Test results", text: tests.map((x) => `${x.label}: ${x.result === "pass" ? "Passed" : "Did not pass"}`).join("\n") } : null,
+        close: `${next} ${allPassed ? "If you have any questions in the meantime, just reply to this email." : "If you have any questions about these results, just reply to this email."}`,
         statusUrl: d.statusUrl,
       });
+    }
     case "invoice":
       return build({
         subject: threadSubject(d),

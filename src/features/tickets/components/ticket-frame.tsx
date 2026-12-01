@@ -114,7 +114,7 @@ export function TicketFrame({
     photos: detail.photos.map((p) => ({ id: p.id, path: p.storage_path, kind: p.kind })),
     comments: detail.events
       .filter((e) => e.type === "comment" && e.body)
-      .map((e) => ({ id: e.id, actor: e.actor_name ?? "Someone", date: formatDate(e.created_at), body: e.body! })),
+      .map((e) => ({ id: e.id, actor: e.actor_name ?? "Someone", day: formatDate(e.created_at), time: formatTime(e.created_at), body: e.body! })),
     thread: { customer: t.customer_name, email: t.customer_email, items: thread, sending: mailEnabled(), replies: inboxEnabled() },
   };
 

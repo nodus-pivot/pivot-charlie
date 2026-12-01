@@ -24,6 +24,19 @@ describe("renderTicketEmail", () => {
     expect(renderTicketEmail("tested", base).text).toContain("Testing passed — your TrailTrekker will be sent home soon.");
   });
 
+  it("tested: lists the three results, and does not say passed when one did not", () => {
+    const pass = { label: "Timekeeping", result: "pass" as const };
+    const all = renderTicketEmail("tested", { ...base, tests: [pass, { label: "Water resistance", result: "pass" }, { label: "Looks", result: "pass" }] });
+    expect(all.text).toContain("Testing passed");
+    expect(all.text).toContain("Test results\nTimekeeping: Passed\nWater resistance: Passed\nLooks: Passed");
+    const one = renderTicketEmail("tested", { ...base, tests: [pass, { label: "Water resistance", result: "fail" }, { label: "Looks", result: "pass" }] });
+    expect(one.text).not.toContain("Testing passed");
+    expect(one.text).toContain("Repair and testing are complete on your TrailTrekker.");
+    expect(one.text).toContain("Water resistance: Did not pass");
+    expect(one.html).toContain("Water resistance: Did not pass");
+    expect(one.text).toContain("questions about these results");
+  });
+
   it("invoice: amount, what it covers, pay button", () => {
     const e = renderTicketEmail("invoice", { ...base, amount: 2, payUrl: "https://invoice.stripe.com/i/x", memo: "Replaced the bezel insert.\nCleaned and relubricated the bezel.", dueAt: "2026-10-31T12:00:00Z" });
     expect(e.subject).toBe(SUBJECT);

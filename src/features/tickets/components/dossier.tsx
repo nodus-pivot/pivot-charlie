@@ -2,15 +2,15 @@
 
 import { useRouter } from "next/navigation";
 import { useState, useTransition, type ReactNode } from "react";
-import { Microphone } from "@phosphor-icons/react";
+import { CaretDown, CaretRight } from "@phosphor-icons/react";
 import { Eyebrow } from "@/components/ui/eyebrow";
-import { SoonIcon } from "@/components/ui/soon";
 import { Segmented } from "@/components/ui/segmented";
 import { CountrySelect } from "@/components/ui/country-select";
 import { addressInline, type Address } from "@/lib/address";
 import { formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { addComment, updateTicketDetails, type DetailsInput } from "../actions";
+import { updateTicketDetails, type DetailsInput } from "../actions";
+import { Comments, type TicketComment } from "./comments";
 import { EmailThread, type EmailThreadData } from "./email-thread";
 import { PhotoStrip } from "./photo-strip";
 
@@ -27,7 +27,7 @@ export type DossierData = {
   issue: string | null;
   bench_note: string | null;
   photos: { id: string; path: string; kind: "customer" | "bench" }[];
-  comments: { id: string; actor: string; date: string; body: string }[];
+  comments: TicketComment[];
   /** Every email to and from the customer on this ticket, oldest first. */
   thread: EmailThreadData;
 };
@@ -54,9 +54,10 @@ function fieldsFrom(d: DossierData): Fields {
 }
 
 /**
- * The left column of every ticket page: the facts, the customer's words,
- * and the internal comment thread. At Check in the facts are editable in
- * place and save on blur.
+ * The left column of every ticket page. Who the customer is, the emails
+ * with them and the team's comments stay open; every other fact is one
+ * line (label and value) that opens on a click. At Check in the facts are
+ * editable in place and save on blur.
  */
 export function Dossier({ data, editable, canComment }: { data: DossierData; editable: boolean; canComment: boolean }) {
   const router = useRouter();
@@ -86,6 +87,10 @@ export function Dossier({ data, editable, canComment }: { data: DossierData; edi
   }
 
   const coverageText = fields.coverage === "paid" ? "Out of warranty · billable" : "Warranty";
+  const customerPhotos = data.photos.filter((p) => p.kind === "customer");
+  const benchPhotos = data.photos.filter((p) => p.kind === "bench");
+  const shipTo = editable ? addressInline(fields.shipTo.line1 || fields.shipTo.city || fields.shipTo.postal_code ? fields.shipTo : null) : addressInline(data.ship_to);
+  const photoCount = (n: number) => `${n} photo${n === 1 ? "" : "s"}`;
 
   return (
     <aside className="flex w-full flex-none flex-col border-b border-rule px-4 pb-8 pt-8 sm:px-8 lg:w-[380px] lg:border-b-0 lg:border-r lg:pl-12 lg:pr-9">
@@ -110,11 +115,11 @@ export function Dossier({ data, editable, canComment }: { data: DossierData; edi
           <EmailThread number={data.number} data={data.thread} />
         </Row>
         {editable || data.customer_phone ? (
-          <Row label="Phone">
-            {editable ? <Text value={fields.customerPhone ?? ""} onChange={(v) => patch({ customerPhone: v })} onBlur={() => save()} placeholder="Optional" /> : <Value>{data.customer_phone}</Value>}
-          </Row>
+          <Fold label="Phone" summary={(editable ? fields.customerPhone : data.customer_phone) || "None"} muted={!(editable ? fields.customerPhone : data.customer_phone)} fixed={!editable}>
+            <Text value={fields.customerPhone ?? ""} onChange={(v) => patch({ customerPhone: v })} onBlur={() => save()} placeholder="Optional" />
+          </Fold>
         ) : null}
-        <Row label="Ship to">
+        <Fold label="Ship to" summary={shipTo || "No address yet"} muted={!shipTo}>
           {editable ? (
             <div className="grid gap-1.5">
               <Text value={fields.shipTo.line1 ?? ""} onChange={(v) => patch({ shipTo: { ...fields.shipTo, line1: v } })} onBlur={() => save()} placeholder="Street" />
@@ -129,89 +134,35 @@ export function Dossier({ data, editable, canComment }: { data: DossierData; edi
           ) : (
             <Value muted={!data.ship_to}>{data.ship_to ? addressInline(data.ship_to) : "No address yet"}</Value>
           )}
-        </Row>
-        <Row label="Watch">
-          {editable ? <Text value={fields.watch} onChange={(v) => patch({ watch: v })} onBlur={() => save()} placeholder="Model" /> : <Value>{data.watch}</Value>}
-        </Row>
-        <Row label="Serial">
-          {editable ? <Text value={fields.serial ?? ""} onChange={(v) => patch({ serial: v })} onBlur={() => save()} placeholder="Optional" mono /> : <Value mono muted={!data.serial}>{data.serial ?? "—"}</Value>}
-        </Row>
-        <Row label="Coverage" trailing={editable ? <Segmented size="sm" value={fields.coverage} options={[{ value: "warranty", label: "Warranty" }, { value: "paid", label: "Billable" }]} onChange={(v) => { patch({ coverage: v }); save({ coverage: v }); }} aria-label="Coverage" /> : undefined}>
-          <Value>{coverageText}</Value>
-        </Row>
-        {data.received_at ? (
-          <Row label="Received">
-            <Value>{formatDate(data.received_at)}</Value>
-          </Row>
-        ) : null}
-        <Row label="Customer said">
+        </Fold>
+        <Fold label="Watch" summary={editable ? fields.watch : data.watch} fixed={!editable}>
+          <Text value={fields.watch} onChange={(v) => patch({ watch: v })} onBlur={() => save()} placeholder="Model" />
+        </Fold>
+        <Fold label="Serial" summary={(editable ? fields.serial : data.serial) || "—"} muted={!(editable ? fields.serial : data.serial)} mono fixed={!editable}>
+          <Text value={fields.serial ?? ""} onChange={(v) => patch({ serial: v })} onBlur={() => save()} placeholder="Optional" mono />
+        </Fold>
+        <Fold label="Coverage" summary={coverageText} fixed={!editable}>
+          <Segmented size="sm" value={fields.coverage} options={[{ value: "warranty", label: "Warranty" }, { value: "paid", label: "Billable" }]} onChange={(v) => { patch({ coverage: v }); save({ coverage: v }); }} aria-label="Coverage" />
+        </Fold>
+        {data.received_at ? <Fold label="Received" summary={formatDate(data.received_at)} fixed /> : null}
+        <Fold label="Customer said" summary={data.issue || "Nothing recorded"} muted={!data.issue} extra={customerPhotos.length ? photoCount(customerPhotos.length) : undefined}>
           <p className="text-sm leading-relaxed text-ink-2">{data.issue || <span className="text-ink-3">Nothing recorded.</span>}</p>
-          <PhotoStrip number={data.number} kind="customer" photos={data.photos.filter((p) => p.kind === "customer")} canEdit={canComment} />
-        </Row>
-        {canComment || data.photos.some((p) => p.kind === "bench") ? (
-          <Row label="From the bench">
-            <PhotoStrip number={data.number} kind="bench" photos={data.photos.filter((p) => p.kind === "bench")} canEdit={canComment} />
-          </Row>
+          <PhotoStrip number={data.number} kind="customer" photos={customerPhotos} canEdit={canComment} />
+        </Fold>
+        {canComment || benchPhotos.length ? (
+          <Fold label="From the bench" summary={benchPhotos.length ? photoCount(benchPhotos.length) : "No photos"} muted={!benchPhotos.length}>
+            <PhotoStrip number={data.number} kind="bench" photos={benchPhotos} canEdit={canComment} />
+          </Fold>
         ) : null}
         {data.bench_note ? (
-          <Row label="Note to the bench">
+          <Fold label="Note to the bench" summary={data.bench_note}>
             <p className="text-sm leading-relaxed text-ink-2">{data.bench_note}</p>
-          </Row>
+          </Fold>
         ) : null}
 
-        <div className="flex flex-1 flex-col gap-3 border-t border-rule pt-3.5">
-          <span className="text-[11px] uppercase tracking-label text-ink-3">Comments · <span className="normal-case tracking-normal">internal</span></span>
-          {data.comments.length === 0 ? <p className="text-xs text-ink-3">No comments yet.</p> : null}
-          {data.comments.map((c) => (
-            <div key={c.id} className="flex flex-col gap-0.5">
-              <span className="text-xs text-ink-3"><span className="text-ink-2">{c.actor}</span> · {c.date}</span>
-              <span className="text-sm text-ink-2">{c.body}</span>
-            </div>
-          ))}
-          {canComment ? <Composer number={data.number} /> : null}
-        </div>
+        <Comments number={data.number} customer={data.customer_name} watch={data.watch} comments={data.comments} canComment={canComment} />
       </div>
     </aside>
-  );
-}
-
-function Composer({ number }: { number: string }) {
-  const router = useRouter();
-  const [body, setBody] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [pending, start] = useTransition();
-  function submit() {
-    if (!body.trim()) return;
-    setError(null);
-    start(async () => {
-      const r = await addComment(number, body);
-      if (!r.ok) {
-        setError(r.error);
-        return;
-      }
-      setBody("");
-      router.refresh();
-    });
-  }
-  return (
-    <form
-      className="mt-auto flex flex-col gap-1 pt-4"
-      onSubmit={(e) => { e.preventDefault(); submit(); }}
-    >
-      <label className="flex h-10 items-center justify-between gap-2 border-b border-border-strong text-sm text-ink-3 focus-within:border-gold">
-        <input
-          value={body}
-          onChange={(e) => setBody(e.target.value)}
-          placeholder="Add a comment"
-          disabled={pending}
-          className="w-full bg-transparent text-sm text-ink outline-none placeholder:text-ink-3 focus-visible:outline-none"
-          aria-label="Add a comment"
-        />
-        <SoonIcon hint="Dictation"><Microphone size={15} /></SoonIcon>
-      </label>
-      {error ? <p className="text-xs text-coral">{error}</p> : null}
-      <p className="text-[11px] text-ink-3">Enter to post</p>
-    </form>
   );
 }
 
@@ -223,6 +174,37 @@ function Row({ label, trailing, children }: { label: string; trailing?: ReactNod
         {trailing}
       </div>
       {children}
+    </div>
+  );
+}
+
+/**
+ * A fact kept to one line: its label, and its value cut short on the right. A click opens it to the whole value (or
+ * the fields that edit it). `fixed` is a line with nothing more to show.
+ */
+function Fold({ label, summary, extra, muted, mono, fixed, children }: { label: string; summary: string; extra?: string; muted?: boolean; mono?: boolean; fixed?: boolean; children?: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const line = (
+    <>
+      <span className="shrink-0 text-[11px] uppercase tracking-label text-ink-3">{label}</span>
+      <span className="flex min-w-0 flex-1 justify-end gap-1.5 text-sm">
+        {open ? null : (
+          <>
+            <span className={cn("truncate", mono && "font-mono", muted ? "text-ink-3" : "text-ink-2")}>{summary}</span>
+            {extra ? <span className="shrink-0 text-ink-3">· {extra}</span> : null}
+          </>
+        )}
+      </span>
+    </>
+  );
+  if (fixed) return <div className="flex min-h-10 items-center gap-3 border-t border-rule pr-[22px]">{line}</div>;
+  return (
+    <div className="border-t border-rule">
+      <button type="button" onClick={() => setOpen((x) => !x)} aria-expanded={open} className="group flex min-h-10 w-full items-center gap-3 text-left">
+        {line}
+        <span className="shrink-0 text-ink-3 transition-colors group-hover:text-ink-2">{open ? <CaretDown size={10} aria-hidden /> : <CaretRight size={10} aria-hidden />}</span>
+      </button>
+      {open ? <div className="flex flex-col gap-1.5 pb-3.5">{children}</div> : null}
     </div>
   );
 }

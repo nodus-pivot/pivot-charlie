@@ -230,8 +230,9 @@ create table ticket_messages (
 create index ticket_messages_ticket on ticket_messages (ticket_id, created_at);
 -- A Message-ID is stored once, so reading the inbox twice never doubles a reply.
 create unique index one_row_per_email_id on ticket_messages (external_id) where channel = 'email' and external_id is not null;
--- Received, tested and shipped go to the customer once per ticket, whatever happens upstream.
-create unique index one_email_per_kind on ticket_messages (ticket_id, kind) where channel = 'email' and kind in ('received', 'tested', 'shipped');
+-- Received and shipped go to the customer once per ticket, whatever happens upstream. The test results
+-- (tested) may go again: a ticket sent back to Repair & test can leave it with different results.
+create unique index one_email_per_kind on ticket_messages (ticket_id, kind) where channel = 'email' and kind in ('received', 'shipped');
 
 -- Stripe invoices sent from the Payment step. Two-step: the row is inserted
 -- as `creating` (claiming the ticket's one live slot through the partial

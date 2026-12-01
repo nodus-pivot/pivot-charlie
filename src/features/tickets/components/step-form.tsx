@@ -383,7 +383,7 @@ export function StepForm(p: StepFormProps) {
         onPrimary={() => run(() => advanceTicket(p.number))}
         blocked={parked}
         left={left}
-        note={parked ? "Parked until Nodus replies." : p.stage === "check_in" ? "Nothing else to fill in here." : p.stage === "ship" ? "Closes the ticket and writes the summary." : p.stage === "repair" ? [failed.length ? `${failed.map((k) => TEST_LABELS[k]).join(", ")} failed: say why in the test notes` : null, !p.needsPayment ? "Payment not required, skipped" : null].filter(Boolean).join(" · ") || undefined : undefined}
+        note={parked ? "Parked until Nodus replies." : p.stage === "check_in" ? "Nothing else to fill in here." : p.stage === "ship" ? "Closes the ticket and writes the summary." : p.stage === "repair" ? [failed.length ? `${failed.map((k) => TEST_LABELS[k]).join(", ")} failed: say why in the test notes` : null, p.ship.email ? "Emails the customer the three results" : null, !p.needsPayment ? "Payment not required, skipped" : null].filter(Boolean).join(" · ") || undefined : undefined}
         pending={pending}
         canAct={p.canAct}
         backLabel={prev && !parked ? STAGE_LABELS[prev] : null}

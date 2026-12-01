@@ -4,7 +4,7 @@ import type { ButtonSize } from "./button";
 
 /**
  * The one look for an affordance that exists in the design but not yet in
- * the product (Export PDF, ShipStation labels, dictation). Button-shaped,
+ * the product (Export PDF, ShipStation labels). Button-shaped,
  * dashed, dim, with a small "soon" tag and the integration's name on hover.
  * Never focusable, never clickable, so it can't be mistaken for broken.
  */
@@ -23,15 +23,6 @@ export function Soon({ children, hint, size = "md", className }: { children: Rea
     >
       {children}
       <SoonTag />
-    </span>
-  );
-}
-
-/** An icon-only placeholder: the mic next to the comment box. */
-export function SoonIcon({ children, hint, className }: { children: ReactNode; hint: string; className?: string }) {
-  return (
-    <span aria-hidden title={`${hint} · coming soon`} className={cn("inline-flex cursor-default items-center text-ink-3/60", className)}>
-      {children}
     </span>
   );
 }

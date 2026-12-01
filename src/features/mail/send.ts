@@ -25,7 +25,7 @@ export async function sendTicketEmail(
   to: string,
   data: TicketEmailData,
   by: string | null,
-  opts: { oncePerTicket?: boolean } = {},
+  opts: { oncePerTicket?: boolean; unlessUnchanged?: boolean } = {},
 ): Promise<{ status: "sent" | "failed" | "logged"; error?: string } | null> {
   if (opts.oncePerTicket) {
     const { data: already } = await supabase.from("ticket_messages").select("id").eq("ticket_id", ticketId).eq("channel", "email").eq("kind", kind).limit(1);
@@ -33,6 +33,11 @@ export async function sendTicketEmail(
   }
   const thread = await threadOf(supabase, ticketId);
   const rendered = inThread(renderTicketEmail(kind, data), thread);
+  if (opts.unlessUnchanged) {
+    // The same words as the last one of this kind: the customer already has them.
+    const { data: last } = await supabase.from("ticket_messages").select("body").eq("ticket_id", ticketId).eq("channel", "email").eq("kind", kind).order("created_at", { ascending: false }).limit(1);
+    if (last?.[0]?.body === rendered.text) return null;
+  }
   const { data: row, error } = await supabase
     .from("ticket_messages")
     .insert({ ticket_id: ticketId, channel: "email", kind, recipient: to, subject: rendered.subject, body: storedBody(kind, data, rendered), status: "logged", created_by: by })

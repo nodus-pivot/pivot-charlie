@@ -100,6 +100,11 @@ carries the same end state for a fresh reset.
   ticket number in its subject), strips the quoted history and stores it. `mail_sync` (service role only)
   remembers where it stopped. It runs behind the bench and ticket pages at most every two minutes, and
   when someone opens a ticket's emails. `MAIL_INBOX=off` turns the reading and the Reply-To off.
+- Same day, later: the `tested` email is now the test results. It goes out whenever a ticket leaves Repair & test,
+  pass or fail, and lists the three checks (Passed / Did not pass) and nothing else from the step: no notes. Its
+  headline says "Testing passed" only when all three did. `one_email_per_kind` no longer covers `tested`
+  (`supabase/delta-2026-11-30-test-results-email.sql`): a ticket sent back and moved on with different results
+  emails the new ones, and one moved on unchanged emails nothing (`unlessUnchanged` in `send.ts`).
 - Same day, later: the reader also takes mail whose subject carries `Your Nodus repair` (the ticket
   subject). Some mail apps answer the sender, not the Reply-To; Gmail does when the email came from its
   own mailbox, which is every demo ticket (customer addresses are `+n` aliases of the sender). To keep
