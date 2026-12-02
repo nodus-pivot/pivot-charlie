@@ -35,8 +35,8 @@ describe("checks on Repair & test", () => {
   });
 
   it("words the closed record's line", () => {
-    expect(testsLine(pass3)).toBe("Timekeeping, water resistance, looks · all pass");
-    expect(testsLine(waterFail)).toBe("Water resistance failed · timekeeping, looks pass");
+    expect(testsLine(pass3)).toBe("Timekeeping, water resistance, condition · all pass");
+    expect(testsLine(waterFail)).toBe("Water resistance failed · timekeeping, condition pass");
     expect(testsLine([])).toBeNull();
   });
 });
@@ -50,7 +50,7 @@ describe("the combined step in summaries", () => {
   it("keeps Repaired and Tested as two lines of the closed record", () => {
     const rows = closedRows({ ...input({ tests: waterFail, test_notes: "Holds to 50 m only; customer told." }), issue: "Crown loose", source: "by_hand", coverage: "warranty", check_in_by: "Rane" }, new Date("2026-11-30T18:00:00Z"));
     expect(rows.find((r) => r.label === "Repaired")?.text).toBe("Crown tube replaced. · Nov 20");
-    expect(rows.find((r) => r.label === "Tested")?.text).toBe("Water resistance failed · timekeeping, looks pass · Holds to 50 m only; customer told.");
+    expect(rows.find((r) => r.label === "Tested")?.text).toBe("Water resistance failed · timekeeping, condition pass · Holds to 50 m only; customer told.");
   });
 
   it("says skipped when nothing was wrong", () => {

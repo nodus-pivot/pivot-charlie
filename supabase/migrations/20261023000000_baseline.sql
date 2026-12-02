@@ -297,7 +297,7 @@ create table ticket_labels (
 create unique index one_live_label_per_direction on ticket_labels (ticket_id, direction) where status in ('creating', 'active');
 create index ticket_labels_ticket on ticket_labels (ticket_id, created_at);
 
--- Time / Water / Looks on the Repair & test step: the latest result of each
+-- Time / Water / Condition (kind looks) on the Repair & test step: the latest result of each
 -- check. A Fail does not hold the ticket; what failed goes in tickets.test_notes.
 create table ticket_tests (
   id uuid primary key default gen_random_uuid(),

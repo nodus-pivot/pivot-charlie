@@ -26,10 +26,10 @@ describe("renderTicketEmail", () => {
 
   it("tested: lists the three results, and does not say passed when one did not", () => {
     const pass = { label: "Timekeeping", result: "pass" as const };
-    const all = renderTicketEmail("tested", { ...base, tests: [pass, { label: "Water resistance", result: "pass" }, { label: "Looks", result: "pass" }] });
+    const all = renderTicketEmail("tested", { ...base, tests: [pass, { label: "Water resistance", result: "pass" }, { label: "Condition", result: "pass" }] });
     expect(all.text).toContain("Testing passed");
-    expect(all.text).toContain("Test results\nTimekeeping: Passed\nWater resistance: Passed\nLooks: Passed");
-    const one = renderTicketEmail("tested", { ...base, tests: [pass, { label: "Water resistance", result: "fail" }, { label: "Looks", result: "pass" }] });
+    expect(all.text).toContain("Test results\nTimekeeping: Passed\nWater resistance: Passed\nCondition: Passed");
+    const one = renderTicketEmail("tested", { ...base, tests: [pass, { label: "Water resistance", result: "fail" }, { label: "Condition", result: "pass" }] });
     expect(one.text).not.toContain("Testing passed");
     expect(one.text).toContain("Repair and testing are complete on your TrailTrekker.");
     expect(one.text).toContain("Water resistance: Did not pass");

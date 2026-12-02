@@ -168,7 +168,7 @@ export function testsPhrase(tests: { kind: string; result: string }[]): string |
   return testsLeft(tests).length ? null : "all pass";
 }
 
-/** The closed record's line: "Timekeeping, water resistance, looks · all pass" · "Water resistance failed · timekeeping, looks pass". */
+/** The closed record's line: "Timekeeping, water resistance, condition · all pass" · "Water resistance failed · timekeeping, condition pass". */
 export function testsLine(tests: { kind: string; result: string }[]): string | null {
   const cap = (x: string) => x.replace(/^./, (c) => c.toUpperCase());
   const failed = kindsWith(tests, "fail");

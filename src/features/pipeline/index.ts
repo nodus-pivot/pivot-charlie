@@ -37,7 +37,7 @@ export const ROLE_LABELS: Record<MemberRole, string> = {
 export const TEST_KINDS = ["time", "water", "looks"] as const;
 export type TestKind = (typeof TEST_KINDS)[number];
 export type TestResult = Database["public"]["Enums"]["test_result"];
-export const TEST_LABELS: Record<TestKind, string> = { time: "Timekeeping", water: "Water resistance", looks: "Looks" };
+export const TEST_LABELS: Record<TestKind, string> = { time: "Timekeeping", water: "Water resistance", looks: "Condition" };
 
 export function stageIndex(stage: Stage): number {
   return STAGES.indexOf(stage);
