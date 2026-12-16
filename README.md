@@ -22,7 +22,8 @@ current month tab and creates the ticket here.
 
 ## Demo sign-ins
 
-Every demo account uses the password `PivotDemo2026!!` (the seed resets it).
+Passwords are never in this repo; ask an owner. The seed leaves existing passwords alone. After a full
+database reset the accounts get random ones, so set new ones through the Supabase Auth admin API.
 
 | Email | Role |
 |---|---|

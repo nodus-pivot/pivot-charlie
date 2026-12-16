@@ -50,7 +50,6 @@ def emit(s: str = "") -> None:
 # ------------------------------------------------------------------ tenancy
 WS = uid(1)
 NODUS = uid(11)
-DEMO_PASSWORD = "PivotDemo2026!!"
 
 BENCH = {"name": "Rane · Pivot Service Center", "line1": "2110 Harbor Ave SW", "city": "Seattle", "state": "WA", "postal_code": "98126", "country": "US"}
 # Placeholder until Nodus gives the real fulfillment address.
@@ -79,12 +78,12 @@ USERS = [
 ]
 WES, CULLEN, RANE, REP = (uid(n) for n in (901, 902, 903, 904))
 emit("-- ---------------------------------------------------------------- demo people")
-emit(f"-- Every demo sign-in uses the password {DEMO_PASSWORD!r}. Re-running the seed resets it.")
+emit("-- No password lives here: a new account gets a random one nobody knows, and an existing account keeps its own.")
 emit("insert into auth.users (id, instance_id, aud, role, email, encrypted_password, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, created_at, updated_at, confirmation_token, recovery_token, email_change, email_change_token_new) values")
 emit(",\n".join(
-    f"  ({q(uid(i))}, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', {q(email)}, extensions.crypt({q(DEMO_PASSWORD)}, extensions.gen_salt('bf')), now(), '{{\"provider\":\"email\",\"providers\":[\"email\"]}}'::jsonb, {q({'display_name': name})}, now(), now(), '', '', '', '')"
+    f"  ({q(uid(i))}, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', {q(email)}, extensions.crypt(gen_random_uuid()::text, extensions.gen_salt('bf')), now(), '{{\"provider\":\"email\",\"providers\":[\"email\"]}}'::jsonb, {q({'display_name': name})}, now(), now(), '', '', '', '')"
     for i, email, name, _ in USERS))
-emit("on conflict (id) do update set encrypted_password = excluded.encrypted_password, email_confirmed_at = coalesce(auth.users.email_confirmed_at, now());")
+emit("on conflict (id) do update set email_confirmed_at = coalesce(auth.users.email_confirmed_at, now());")
 emit()
 emit("insert into auth.identities (id, user_id, provider_id, provider, identity_data, last_sign_in_at, created_at, updated_at) values")
 emit(",\n".join(
@@ -241,7 +240,7 @@ TICKETS: list[dict] = [
                 "payment": step(skipped=True, done=49, by=RANE),
                 "ship": step(done=47, by=RANE)},
          tests=PASS3(49),
-         comments=[(RANE, 50, "Looks check failed: smudge under the crystal. Cleaned and checked again.")],
+         comments=[(RANE, 50, "Condition check failed: smudge under the crystal. Cleaned and checked again.")],
          ship=dict(carrier="USPS", tracking="9400 1108 4007 2231 0001"),
          photos=[("bench", "seed.jpg")]),
     dict(n=8, name="Priya Nair", email="pengcheng95+demo08@gmail.com", watch="Contrail GMT", stage="closed", age=55, coverage="paid",
